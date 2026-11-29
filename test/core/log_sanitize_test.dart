@@ -23,6 +23,23 @@ void main() {
     expect(Log.sanitize('token=abc123'), contains('token=***'));
     expect(Log.sanitize('password: hunter2'), contains('password=***'));
     expect(Log.sanitize('api_key = sk-xxxx'), contains('api_key=***'));
+    // access_token 的 token 前是下划线，\b 不成立；必须整词匹配。
+    expect(Log.sanitize('access_token=abcdefgh'), contains('access_token=***'));
+    expect(Log.sanitize('access_token:abcdefgh'), contains('access_token=***'));
+    expect(Log.sanitize('refresh_token=xyz'), contains('refresh_token=***'));
+    expect(Log.sanitize('Bearer sk-xxxxxxxx'), contains('Bearer ***'));
+    expect(Log.sanitize('Authorization: Bearer sk-xxxxxxxx'),
+        contains('Bearer ***'));
+    // 误伤防护：普通词里的 token 不是凭据。
+    expect(Log.sanitize('tokenizer=not_a_secret'), contains('tokenizer=not_a_secret'));
+  });
+
+  test('C:/ 正斜杠盘符路径也能脱敏', () {
+    const String raw = r'C:/Users/alice/Music/a.mp3';
+    final String out = Log.sanitize(raw);
+    expect(out.contains('alice'), isFalse);
+    expect(out.contains('C:/Users'), isFalse);
+    expect(out.contains('a.mp3'), isTrue);
   });
 
   test('空值与普通文本不受影响', () {

@@ -45,11 +45,8 @@ void main() {
   });
 
   group('真播完判定（0.3.6，日志实证的误触发修复）', () {
-    // 与 mini_player.dart 轮询里的判定保持一致（改一处同步改这里，
-    // 测试变红就是提醒两处不一致）：
-    //   pos > 0 && (dur <= 0 || pos >= dur - 1000) 才算真播完。
-    bool reallyFinished(int pos, int dur) =>
-        pos > 0 && (dur <= 0 || pos >= dur - 1000);
+    // 直接调生产的 MiniPlayer.reallyFinished，不再复刻判定（T-21）。
+    bool reallyFinished(int pos, int dur) => MiniPlayer.reallyFinished(pos, dur);
 
     test('pos=0 不是播完（真机实锤：被焦点抢断时 pos=0，绝不能连播）', () {
       expect(reallyFinished(0, 240000), isFalse);

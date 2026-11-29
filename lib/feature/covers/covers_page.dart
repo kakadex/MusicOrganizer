@@ -192,11 +192,38 @@ class _CoversPageState extends State<CoversPage> {
               padding: const EdgeInsets.only(right: 8),
               child: MoButton('重新开始', primary: false, onPressed: _busy ? null : _restart),
             ),
+          // 用户取消/手势关掉确认面板后，已下载的封面字节还留在 ready 的
+          // pendingBytes 里；给一个「重新确认」入口，不必重新联网下载。
+          if (!_done && !_busy && _hasReadyBytes())
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: MoButton('重新确认', primary: false, onPressed: _confirmReady),
+            ),
           MoButton(_done ? '再跑一次' : '开始补封面',
               busy: _busy, onPressed: _busy ? null : _run),
         ],
       ),
     );
+  }
+
+  /// 是否还有「已下载、待确认写入」的封面字节。
+  bool _hasReadyBytes() => _jobs.any((CoverJob j) =>
+      j.phase == CoverPhase.ready && j.pendingBytes != null);
+
+  /// 取消确认面板后，从内存里已有的字节直接重新进入确认，不再联网。
+  Future<void> _confirmReady() async {
+    // 与 _run() 同一道闸：别的任务在跑时不能开始写盘——
+    // _confirmAndWrite 里 TaskCenter.start() 会返回 null，finally 的 finish()
+    // 反而会误清别人正在跑的任务（OCR 审查低发现）。
+    if (TaskCenter.isBusy()) {
+      moSnack(context, '已有任务在跑，先等它结束');
+      return;
+    }
+    final List<CoverJob> ready = _jobs
+        .where((CoverJob j) => j.phase == CoverPhase.ready && j.pendingBytes != null)
+        .toList();
+    if (ready.isEmpty) return;
+    await _confirmAndWrite(ready);
   }
 
   /// 丢掉上次的进度，这一轮全部重新联网查。
@@ -293,6 +320,18 @@ class _CoversPageState extends State<CoversPage> {
           '跳过 $_skipped 首，失败 $_failed 首）');
       return;
     }
+    await _confirmAndWrite(ready);
+  }
+
+  /// 把 [ready] 交给用户确认并写入。取消时保留已下载的 pendingBytes，
+  /// 用户可从「重新确认」入口再次进入，不必重新联网。
+  Future<void> _confirmAndWrite(List<CoverJob> ready) async {
+    final Repo repo = Repo.instance;
+    final tx = repo.tx;
+    if (tx == null) {
+      moSnack(context, '还没有准备好文件访问');
+      return;
+    }
     final List<WriteTarget> targets = ready.map((CoverJob j) {
       final bool overwriting = j.previousBytes != null && j.previousBytes!.isNotEmpty;
       return WriteTarget(
@@ -326,18 +365,28 @@ class _CoversPageState extends State<CoversPage> {
       verb: '写入',
       expandAll: true,
     );
-    if (!mounted || picked == null || picked.isEmpty) {
-      setState(() => _done = true);
-      for (final CoverJob j in ready) {
-        j.pendingBytes = null;
-      }
+    // 面板打开期间页面可能被销毁：卸载后 setState 会抛异常，直接返回。
+    if (!mounted) return;
+    if (picked == null || picked.isEmpty) {
+      // 取消/手势关闭/一项没勾：不要谎报「已完成」，更不要清掉
+      // pendingBytes —— 那是联网下载好的字节，清了就只能重新下载。
+      setState(() => _done = false);
       return;
     }
 
     // ③ 只写勾中的那些
     final String batchId = 'covers-${DateTime.now().millisecondsSinceEpoch}';
+    // 先起任务再置 busy：start() 返回 null 说明已有别的任务在跑。
+    // 此时必须直接退出——否则循环照写盘（没有取消控制），结束时
+    // finally 的 TaskCenter.finish() 会把**别人的任务**抹掉：
+    // 任务栏消失、别人的停止按钮失效（中-7）。
+    final RunningTask? started = TaskCenter.start('写入封面');
+    if (started == null) {
+      moSnack(context, '已有任务在运行，请等它结束再写入封面');
+      return;
+    }
     setState(() => _busy = true);
-    final TaskControl? wc = TaskCenter.start('写入封面')?.control;
+    final TaskControl wc = started.control;
     _control = wc;
     final int wt = picked.length;
     int wi = 0;
@@ -347,8 +396,8 @@ class _CoversPageState extends State<CoversPage> {
         final CoverJob? j = t.data as CoverJob?;
         if (j == null) continue;
         // 点「停止」就停下，别再往下写（歌词页有同样的检查，封面页漏了）
-        if (wc?.isCancelled() ?? false) break;
-        wc?.report(wi, wt, j.file.name);
+        if (wc.isCancelled()) break;
+        wc.report(wi, wt, j.file.name);
         final String err = await tx.apply(
           j.file,
           const <String, String>{},
@@ -372,7 +421,7 @@ class _CoversPageState extends State<CoversPage> {
         }
         j.pendingBytes = null;
         wi++;
-        wc?.report(wi, wt, j.file.name);
+        wc.report(wi, wt, j.file.name);
       }
     } finally {
       TaskCenter.finish();

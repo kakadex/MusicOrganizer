@@ -16,6 +16,27 @@ void main() {
       expect(CsvExport.esc('say "hi"'), '"say ""hi"""');
       expect(CsvExport.esc('第一行\n第二行'), '"第一行\n第二行"');
     });
+
+    test('公式起手字符要加单引号，防表格软件执行（中-可选）', () {
+      // 歌名/专辑名由第三方文件决定，曲库里出现这种标题时，
+      // 用户双击打开 CSV 会让 Excel/WPS 当公式执行。
+      // 内容含逗号时会再套一层引号，所以判定「单引号紧跟起手字符」即可。
+      expect(CsvExport.esc('=HYPERLINK("http://evil","点我")'),
+          contains("'=HYPERLINK"));
+      expect(CsvExport.esc('+1+2'), "'+1+2");
+      expect(CsvExport.esc('-2+3'), "'-2+3");
+      expect(CsvExport.esc('@SUM(A1)'), "'@SUM(A1)");
+      // 加引号与公式防护可以叠加
+      expect(CsvExport.esc('=a,b'), '"\'=a,b"');
+    });
+
+    test('正常文本不受公式防护影响', () {
+      expect(CsvExport.esc('示例标题'), '示例标题');
+      expect(CsvExport.esc('Track 01'), 'Track 01');
+      expect(CsvExport.esc('a+b'), 'a+b', reason: '加号不在开头就不该加引号');
+      expect(CsvExport.esc('1-2'), '1-2');
+      expect(CsvExport.esc('用户@example'), '用户@example');
+    });
   });
 
   group('行与整表', () {

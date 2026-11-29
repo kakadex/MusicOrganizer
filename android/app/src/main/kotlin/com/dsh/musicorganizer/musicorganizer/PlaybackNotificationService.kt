@@ -47,6 +47,9 @@ class PlaybackNotificationService : Service() {
         // 允许媒体按钮（蓝牙耳机线控等）路由进来
         s.setFlags(MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
                 MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS)
+        // AOSP 契约：session 必须 active，系统才会把媒体按键 / 锁屏控件
+        // 发给它（2026-11-27 审查 T-18）。不激活时下面的回调永远收不到系统事件。
+        s.setActive(true)
         session = s
         instance = this
     }
@@ -153,6 +156,7 @@ class PlaybackNotificationService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        session?.setActive(false)
         session?.release()
         session = null
         instance = null

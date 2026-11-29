@@ -155,7 +155,14 @@ abstract final class AlbumCover {
       final String host = _hostOf(url);
       if (blocked(host)) return; // 不可用 → 跳过，问下一家
       await _waitTurn(minIntervalMs);
-      final Object? payload = await _get(fetch, url, params, headers);
+      // 一家抛错（畸形 UTF-8 / 网络抖动）不能中断整轮降级；
+      // tried 已计入、answered 不增，后面的可用性判定仍正确。
+      Object? payload;
+      try {
+        payload = await _get(fetch, url, params, headers);
+      } catch (_) {
+        return;
+      }
       if (payload is Map) {
         answered++;
         picks.addAll(parse(payload));

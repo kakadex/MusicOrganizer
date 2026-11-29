@@ -137,10 +137,24 @@ abstract final class NameTemplate {
       name = tidy('$name$e');
     }
     if (name.length > 90) {
-      name = name.substring(0, 90).trim();
-      // 截断后可能把扩展名切掉，补回去
-      if (!wantsExt && e.isNotEmpty && !name.toLowerCase().endsWith(e.toLowerCase())) {
-        if (name.length + e.length <= 90) {
+      // 截断时必须保住扩展名，否则改名后扫描认不出音频、文件在曲库里"消失"。
+      //
+      // 两条分支都要留预算：
+      // - 自动补扩展名（!wantsExt）：扩展名还没拼，拼之前先截；
+      // - 显式 {ext} 模板（wantsExt）：扩展名已经在末尾，截断会把尾巴切掉，
+      //   所以要"保留尾部扩展名 + 截断前面"，而不是简单 substring(0,90)。
+      //   旧实现只处理了前者，87 字符的标题在 {title}.{ext} 下就丢了 .mp3（中-5）。
+      final int budget = e.isEmpty ? 90 : 90 - e.length;
+      final int cut = budget > 0 ? budget : 90;
+      if (wantsExt && e.isNotEmpty && name.toLowerCase().endsWith(e.toLowerCase())) {
+        // 扩展名在末尾：把主体截到预算，再接回扩展名
+        final String body = name.substring(0, name.length - e.length);
+        final String trimmed = body.length > cut ? body.substring(0, cut) : body;
+        name = '${trimmed.trim()}$e';
+      } else {
+        name = name.substring(0, cut).trim();
+        // 自动补扩展名的情况：截完再把扩展名接回来
+        if (!wantsExt && e.isNotEmpty && !name.toLowerCase().endsWith(e.toLowerCase())) {
           name = '$name$e';
         }
       }

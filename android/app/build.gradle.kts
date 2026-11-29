@@ -7,6 +7,22 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// 版本号越界校验（工作区规则第 30 节）：语义版本三段各 0..99，满 100 进位。
+// Flutter 项目的真源是 pubspec.yaml 的 version: X.Y.Z+NNN（构建脚本 flutter.versionName 读它），
+// 所以这里从 pubspec.yaml 校验，不另建第二份版本号真源。
+val versionCheck: String = rootProject.file("../pubspec.yaml").readText()
+val semanticVersion: String = Regex("(?m)^version:\\s*(\\d+\\.\\d+\\.\\d+)")
+    .find(versionCheck)?.groupValues?.get(1)
+    ?: error("pubspec.yaml 缺少 version: X.Y.Z+NNN 行；版本号必须从它读取")
+semanticVersion.split(".").let { parts ->
+    parts.forEach { p ->
+        val n = p.toIntOrNull()
+        require(n != null && n in 0..99) {
+            "版本号每一段都必须在 0..99，实际是 \"$semanticVersion\"（段 \"$p\" 越界）；满 100 要进位"
+        }
+    }
+}
+
 // 发布签名：读 android/key.properties（本地，已 gitignore）；CI 由工作流按 secrets 生成。
 // 没有该文件时回退 debug 签名，保证 `flutter run --release` 仍可用。
 val keystorePropertiesFile = rootProject.file("key.properties")

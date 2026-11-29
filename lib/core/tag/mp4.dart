@@ -158,6 +158,8 @@ abstract final class Mp4 {
       final String type = _type(data, pos);
       int headerLen = 8;
       if (size == 1) {
+        // largesize 需要 16 字节头；截断文件里读 _be64 会越界。
+        if (pos + 16 > data.length) break;
         size = _be64(data, pos + 8);
         headerLen = 16;
       } else if (size == 0) {
@@ -169,6 +171,9 @@ abstract final class Mp4 {
       types.add(type);
       pos += size;
     }
+    // break 时 pos 是最后一条完整 atom 的末尾；pos..data.length 之间的
+    // 残留字节（有效 mdat / 尾部 moov / 填充）必须原样带回，否则写标签会缩水。
+    final int parsedEnd = pos;
     final int moovIdx = types.indexOf('moov');
     if (moovIdx < 0) throw const FormatException('MP4 里找不到 moov 块');
     final int moovStart = starts[moovIdx];
@@ -188,6 +193,9 @@ abstract final class Mp4 {
       } else {
         out.add(Uint8List.sublistView(data, starts[i], starts[i] + sizes[i]));
       }
+    }
+    if (parsedEnd < data.length) {
+      out.add(Uint8List.sublistView(data, parsedEnd));
     }
     return out.toBytes();
   }
@@ -269,12 +277,14 @@ abstract final class Mp4 {
       if (atomName == null) continue;
       remove.add(atomName);
       final String v = e.value.trim();
+      // 清空 genre 时也要删 gnre（读端把 gnre 映射为 genre，
+      // 否则旧文件清空流派后仍显示旧值）。必须在 continue 之前处理。
+      if (atomName == '\u00a9gen') remove.add('gnre');
       if (v.isEmpty) continue;
       if (atomName == 'trkn') {
         add.add(_trackAtom(v));
       } else if (atomName == '\u00a9gen') {
         add.add(_textAtom(atomName, v));
-        remove.add('gnre');
       } else {
         add.add(_textAtom(atomName, v));
       }

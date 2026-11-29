@@ -332,7 +332,10 @@ class TagTransaction {
       f.clearMeta();
       final VFile? now = await store.stat(f.docId);
       final Tags after = verify;
-      if (now == null || now.size != result.length) {
+      // SAF provider 不报告 size 时返回 0（SafPlugin 的兜底值）；
+      // 此时不能当成「长度不符」回滚，否则已写好的文件被备份覆盖（T-15）。
+      // size>0 仍按严格相等校验，真失败照常回滚。
+      if (now == null || (now.size > 0 && now.size != result.length)) {
         await store.writeFromLocal(f, backup);
         f.clearMeta();
         // 已经就地还原了，这项不该再算进「批里已写入的」

@@ -61,8 +61,15 @@ abstract final class ScanMerge {
       seen.add(f.docId);
       final VFile? old = before[f.docId];
       if (old != null && _sameFile(old, f) && old.metaCached()) {
+        // 三个「附加元数据」字段也要一起带过去：cacheMeta 会把它们重置为
+        // 默认，而 metaCached() 随后为真、loadMeta 不会再补读；
+        // 查重建议 / 体检时长依赖它们（2026-11-27 审查 T-16）。
         f.cacheMeta(old.cachedTags,
-            cover: old.cachedHasCover, lyrics: old.cachedHasLyrics);
+            cover: old.cachedHasCover,
+            lyrics: old.cachedHasLyrics,
+            lyricsOversize: old.cachedLyricsOversize,
+            durationMs: old.cachedDurationMs,
+            bitrateKbps: old.cachedBitrateKbps);
         reused++;
       } else {
         f.clearMeta();

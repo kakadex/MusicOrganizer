@@ -105,6 +105,9 @@ abstract final class CoverReader {
       if (type == 6) {
         if (probeOnly) return Uint8List(0);
         if (blockLen > maxBytes + 4096) return null;
+        // 头只截了 256KB，PICTURE 块可能横跨截断点；切片前必须校验，
+        // 否则 sublistView 抛 RangeError，连带 Scanner.readHead 丢整首标签。
+        if (pos + 4 + blockLen > data.length) return null;
         return parseFlacPicture(
             Uint8List.sublistView(data, pos + 4, pos + 4 + blockLen));
       }

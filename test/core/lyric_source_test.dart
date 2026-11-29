@@ -217,4 +217,13 @@ void main() {
             url == Endpoints.urlOf('lyric_kugou', 0) ? kgSearch : '{"content":""}')));
     expect(hits, isEmpty);
   });
+
+  test('网易/QQ 默认请求头带站点 Referer（T-04）', () {
+    expect(NeteaseLyricSource.headers['Referer'], contains('music.163.com'));
+    expect(NeteaseLyricSource.headers['Cookie'], contains('appver=2.0.2'));
+    expect(QqLyricSource.searchHeaders['Referer'], contains('y.qq.com'));
+    expect(QqLyricSource.lyricHeaders['Referer'], contains('player.html'));
+    expect(QqLyricSource.searchHeaders['Referer'],
+        isNot(QqLyricSource.lyricHeaders['Referer']));
+  });
 }

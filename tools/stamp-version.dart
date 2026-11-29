@@ -20,6 +20,7 @@
 library;
 
 import 'dart:io';
+import 'dart:typed_data';
 
 /// 版本唯一真源。
 const String kVersionFile = 'VERSION';
@@ -54,6 +55,15 @@ void main(List<String> args) {
   if (!RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version)) {
     stderr.writeln('VERSION 格式应为 X.Y.Z，当前：$version');
     exitCode = 2;
+    return;
+  }
+
+  // 交叉校验：VERSION 与 pubspec 的语义版本必须一致（中-4）。
+  // 放在算哈希之前，版本号错了就没必要继续。
+  final String? mismatch = versionMismatch(version);
+  if (mismatch != null) {
+    stderr.writeln(mismatch);
+    exitCode = 3;
     return;
   }
 
@@ -109,7 +119,7 @@ String sourceHash() {
       h = _mix(h, byte);
     }
     h = _mix(h, 0);
-    for (final int byte in file.readAsBytesSync()) {
+    for (final int byte in _normalizedBytes(file)) {
       h = _mix(h, byte);
     }
   }
@@ -118,6 +128,30 @@ String sourceHash() {
       ? encoded.substring(encoded.length - kHashLength)
       : encoded.padLeft(kHashLength, '0');
   return hash.toUpperCase();
+}
+
+/// 读文件字节并归一化行尾为 LF（去掉 CR）。
+///
+/// 为什么必须归一：`readAsBytesSync()` 拿的是原始字节，对行尾敏感。
+/// 本机 `core.autocrlf=true`，工作树是 CRLF；git blob 与 Linux CI
+/// （`actions/checkout`）检出的是 LF。同一份源码会算出两个不同哈希，
+/// 表现为「本地 --check 通过、CI 上红」。
+///
+/// 实测证据（2026-11-29）：本机 209 个 lib/*.dart 全部为 CRLF 时
+/// 哈希 53YUH4、通过；归一为 LF 后哈希 O2H2DH、--check 失败。
+List<int> _normalizedBytes(File file) {
+  final Uint8List raw = file.readAsBytesSync();
+  final List<int> out = <int>[];
+  for (int i = 0; i < raw.length; i++) {
+    // CRLF → LF：丢掉 CR，保留随后的 LF
+    if (raw[i] == 0x0D &&
+        i + 1 < raw.length &&
+        raw[i + 1] == 0x0A) {
+      continue;
+    }
+    out.add(raw[i]);
+  }
+  return out;
 }
 
 /// FNV-1a 单步混合（64 位回绕）。
@@ -132,6 +166,38 @@ int readBuildNumber() {
       RegExp(r'^version:\s*\d+\.\d+\.\d+\+(\d+)\s*$', multiLine: true);
   final Match? match = re.firstMatch(pubspec.readAsStringSync());
   return match == null ? 0 : int.parse(match.group(1)!);
+}
+
+/// 从 pubspec.yaml 读语义版本 `X.Y.Z`；缺失返回 null。
+String? readPubspecVersion() {
+  final File pubspec = File(kPubspecFile);
+  if (!pubspec.existsSync()) return null;
+  final RegExp re = RegExp(r'^version:\s*(\d+\.\d+\.\d+)\+\d+\s*$',
+      multiLine: true);
+  final Match? match = re.firstMatch(pubspec.readAsStringSync());
+  return match?.group(1);
+}
+
+/// 交叉校验 pubspec 与 VERSION 的语义版本是否一致；不一致返回错误说明。
+///
+/// 为什么需要这道校验（中-4）：本工具的语义版本只取自 `VERSION`，build 号
+/// 只取自 `pubspec.yaml`，两者从不比较。结果 `VERSION` 写 0.3.17、pubspec 写
+/// 9.9.9 时，盖完章 `--check` 仍然通过。而 `android/app/build.gradle.kts` 的
+/// `versionName = flutter.versionName` 取自 pubspec，界面显示的
+/// `kAppVersionFull` 取自 VERSION —— 两条版本线可以不一致却过门禁。
+String? versionMismatch(String version) {
+  if (!File(kPubspecFile).existsSync()) {
+    return null; // 没有 pubspec（纯 Dart 工具场景）：不校验
+  }
+  final String? pv = readPubspecVersion();
+  if (pv == null) {
+    return 'pubspec.yaml 的 version 行不是 `X.Y.Z+NNN` 形态，无法交叉校验';
+  }
+  if (pv != version) {
+    return '版本号不一致：VERSION=$version，pubspec.yaml=$pv。'
+        '两者必须相同（pubspec 决定安装包 versionName，VERSION 决定界面显示）';
+  }
+  return null;
 }
 
 /// 渲染 version.dart 内容。

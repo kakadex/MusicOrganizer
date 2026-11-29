@@ -90,13 +90,26 @@ abstract final class Http {
 
   static HttpClient? _client;
 
-  /// 最近一次失败的原因（界面「测试连通」与日志用）。
+  /// 按 host 分开记录最近一次失败的原因（界面「测试连通」与日志用）。
   ///
   /// 为什么要它：请求失败一律返回 null，用户只看到「连不上」，
   /// 分不清是代理没通、TLS 证书问题还是被限流。这里把最内层异常的前半段留下来。
-  static String lastError = '';
+  /// 2026-11-27 审查 T-07：单个静态字符串在并发请求下会串台
+  ///（检查更新显示别家请求的错误），改为按 host 分桶。
+  static final Map<String, String> _lastErrors = <String, String>{};
+  static String _lastAnyError = '';
 
-  static void _note(String reason) => lastError = reason;
+  /// 该 URL 所属 host 上最近一次失败原因；没有失败返回空串。
+  static String lastErrorFor(String url) => _lastErrors[_hostOf(url)] ?? '';
+
+  /// 兼容旧调用方：返回最近一次写入的原因（不区分 host）。
+  @Deprecated('用 lastErrorFor(url) 避免并发串台')
+  static String get lastError => _lastAnyError;
+
+  static void _note(String host, String reason) {
+    _lastErrors[host] = reason;
+    _lastAnyError = reason;
+  }
 
   static HttpClient client() {
     _client ??= HttpClient()
@@ -136,7 +149,14 @@ abstract final class Http {
         url, params, headers, timeoutMs, textMaxBytes,
         ignoreBreaker: ignoreBreaker);
     if (body == null) return null;
-    final String text = utf8.decode(body, allowMalformed: false).trim();
+    // 非 UTF-8 响应（GBK 页 / 二进制垃圾）不能让 FormatException 穿透
+    // 到调用方：按「无结果」处理，调用方已有空结果分支（T-08 的根因之一）。
+    final String text;
+    try {
+      text = utf8.decode(body, allowMalformed: false).trim();
+    } on FormatException {
+      return null;
+    }
     if (text.isEmpty) return null;
     return text;
   }
@@ -150,9 +170,11 @@ abstract final class Http {
       Map<String, String>? headers, int timeoutMs, int maxBytes,
       {bool ignoreBreaker = false}) async {
     final String host = _hostOf(url);
-    lastError = '';
+    _lastErrors.remove(host);
+    // 兼容 getter 语义：每次请求开始清零，避免读到上一次请求的陈旧错误。
+    _lastAnyError = '';
     if (!ignoreBreaker && breaker.isCoolingDown(host)) {
-      _note('$host 冷却中（${breaker.cooldownSecondsLeft(host)}s）');
+      _note(host, '$host 冷却中（${breaker.cooldownSecondsLeft(host)}s）');
       return null;
     }
     try {
@@ -178,7 +200,7 @@ abstract final class Http {
           breaker.noteFail(host, 'HTTP $code');
         }
         await resp.drain<void>();
-        _note('HTTP $code ${resp.reasonPhrase}');
+        _note(host, 'HTTP $code ${resp.reasonPhrase}');
         return null;
       }
       final Uint8List body = await _readAll(resp, maxBytes).timeout(
@@ -193,7 +215,7 @@ abstract final class Http {
       if (!tooBig) {
         breaker.noteFail(host, e.runtimeType.toString());
       }
-      _note(_describe(e));
+      _note(host, _describe(e));
       return null;
     }
   }

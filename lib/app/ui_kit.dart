@@ -846,6 +846,29 @@ Future<T?> showMoSheet<T>(
   );
 }
 
+/// 加载面板守卫：记录面板是否已被用户提前关掉。
+///
+/// 用法：showMoSheet 的 Future 不能丢——用户手势/返回键关掉面板后，
+/// Future 会以 null 完成；调用方联网结束后若还去 Navigator.pop()，
+/// 关掉的就不是面板而是父页面（编辑器会丢未保存修改）。
+/// 用 Completer.isCompleted 同步可读，面板一旦关闭立刻置位。
+class MoSheetGuard {
+  final Completer<void> _closed = Completer<void>();
+
+  /// 面板是否已经被用户关闭（手势下滑 / 返回键 / 点遮罩）。
+  bool get closed => _closed.isCompleted;
+
+  /// 把 showMoSheet 返回的 Future 接进来。
+  void track(Future<dynamic> sheetFuture) {
+    sheetFuture.whenComplete(_closed.complete);
+  }
+
+  /// 只有面板还在时才 pop；面板已被用户关掉就什么都不做。
+  void popIfOpen(BuildContext context) {
+    if (!closed && context.mounted) Navigator.of(context).pop();
+  }
+}
+
 /// 轻提示：顶部横幅，固定 3 秒自动消失，点一下也能收掉。
 ///
 /// 为什么不放底部：浮动提示会压住底部导航栏 / 任务条上的按钮，用户得先等它

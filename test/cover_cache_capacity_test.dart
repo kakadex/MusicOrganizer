@@ -12,6 +12,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musicorganizer/app/cover_cache.dart';
 import 'package:musicorganizer/app/cover_thumb_cache.dart';
+import 'package:musicorganizer/core/model/vfile.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -104,5 +105,20 @@ void main() {
       c.clear();
       expect(c.bytesUsed, 0);
     }
+  });
+
+  test('invalidate 只清目标 docId，不动其它曲目（T-03）', () {
+    final CoverCache c = CoverCache.instance;
+    final VFile a = VFile(docId: 'd1', name: 'a.mp3', size: 100, lastModified: 5);
+    final VFile b = VFile(docId: 'd2', name: 'b.mp3', size: 200, lastModified: 6);
+    c.debugPut(CoverCache.keyOf(a), blob(100));
+    c.debugPut(CoverCache.keyOf(b), blob(250));
+    expect(c.entryCount, 2);
+
+    c.invalidate(a);
+    expect(c.debugGet(CoverCache.keyOf(a)), isNull);
+    expect(c.debugGet(CoverCache.keyOf(b)), isNotNull);
+    expect(c.entryCount, 1);
+    expect(c.bytesUsed, 250);
   });
 }

@@ -22,6 +22,22 @@ void main() {
     expect(r.summary().contains('复用 1 首'), isTrue);
   });
 
+  test('文件没变 → 附加元数据（歌词过长/时长/码率）也保留（T-16）', () {
+    final VFile old = audio('a', 100, 5);
+    old.cacheMeta(Tags()..put('title', '旧标题'),
+        cover: true,
+        lyrics: true,
+        lyricsOversize: true,
+        durationMs: 269000,
+        bitrateKbps: 320);
+    final VFile now = audio('a', 100, 5);
+
+    ScanMerge.merge(<VFile>[old], <VFile>[now]);
+    expect(now.cachedLyricsOversize, isTrue);
+    expect(now.cachedDurationMs, 269000);
+    expect(now.cachedBitrateKbps, 320);
+  });
+
   test('size 或 mtime 变了 → 当作新文件重读', () {
     final VFile old = audio('a', 100, 5);
     old.cacheMeta(Tags()..put('title', '旧标题'));

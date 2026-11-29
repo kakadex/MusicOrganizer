@@ -270,6 +270,22 @@ class CoverCache {
     if (_bytesUsed < 0) _bytesUsed = 0;
   }
 
+  /// 定向失效一个文件的封面内存条目（键前缀是 docId）。
+  ///
+  /// 编辑单曲 / 批量清标签后只需要让被改动曲目的封面重读，
+  /// 整库 clear() 会让其余曲目滚动时集体丢失内存命中。
+  /// _miss 一并清：否则改过的曲目仍被判「无封面」。
+  void invalidate(VFile f) {
+    final String prefix = '${f.docId}|';
+    for (final String k in _bytes.keys.where((String k) => k.startsWith(prefix)).toList()) {
+      final Uint8List? v = _bytes.remove(k);
+      if (v != null) _bytesUsed -= v.lengthInBytes;
+    }
+    _miss.removeWhere((String k) => k.startsWith(prefix));
+    _loading.removeWhere((String k) => k.startsWith(prefix));
+    if (_bytesUsed < 0) _bytesUsed = 0;
+  }
+
   void clear() {
     _bytes.clear();
     _miss.clear();

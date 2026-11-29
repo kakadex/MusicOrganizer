@@ -37,6 +37,11 @@ class MiniPlayer extends ChangeNotifier {
   static const MethodChannel _ch =
       MethodChannel('com.dsh.musicorganizer/player');
 
+  /// 真播完判定：pos=0 或被外部打断都不算播完（0.3.6 真机日志实证）。
+  /// 抽成静态纯函数供单测直接调用，不再在测试里复刻（T-21）。
+  static bool reallyFinished(int pos, int dur) =>
+      pos > 0 && (dur <= 0 || pos >= dur - 1000);
+
   /// 通知栏控制按钮的回调（原生 → Dart）：next/prev 由页面层注册处理。
   /// 0.2.96 起通知栏有媒体控制卡，上一首/下一首要由 Dart 选曲。
   static void Function(String cmd)? onCommand;
@@ -242,7 +247,11 @@ class MiniPlayer extends ChangeNotifier {
   /// 顺带做播完检测：播放中连续两次查到 isPlaying=false → 已播完，
   /// 播完触发 [onNextTrack] 自动连播（0.3.5；没注册或返回 false 就停在播完态）。
   void _startTicker() {
-    _stopTicker();
+    // 只取消旧轮询，不能调用 _stopTicker()：后者会顺手取消 _switchGuard
+    // 并把 _switching 清零，导致 play() 刚开的 3 秒换歌保护窗口失效，
+    // :252 的 if (_switching) return 永远为假。
+    _ticker?.cancel();
+    _ticker = null;
     _idleTicks = 0;
     _ticker = Timer.periodic(const Duration(milliseconds: 250), (Timer t) async {
       final PlayerState? s = state;
@@ -263,8 +272,7 @@ class MiniPlayer extends ChangeNotifier {
             // 解码错误等）。0.3.5 真机日志实锤：每 7~12 秒「播完于 0 ms」
             // 跳一首——被打断被误判成播完就连跳不停。中断就停在当前位置
             //（按钮变「继续」），绝不自动跳下一首。
-            final bool reallyFinished =
-                pos > 0 && (dur <= 0 || pos >= dur - 1000);
+            final bool reallyFinished = MiniPlayer.reallyFinished(pos, dur);
             state = PlayerState(
                 file: s.file,
                 playing: false,

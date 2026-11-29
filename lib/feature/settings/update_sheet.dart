@@ -333,6 +333,46 @@ class _UpdateSheetState extends State<UpdateSheet> {
         });
         return;
       }
+      // 哈希缺失时 apk_downloader 的 _verify 会静默放行；桌面 zip 路径
+      // 已有确认弹窗，安卓 Installation 也必须让用户明确知情（T-05）。
+      final String? ask = DesktopUpdater.confirmTextFor(r.apkSize, r.sha256);
+      if (ask != null) {
+        if (!mounted) return;
+        final bool? go = await showDialog<bool>(
+          context: context,
+          builder: (BuildContext ctx) => AlertDialog(
+            title: const Text('安装包校验不完整'),
+            content: Text(ask),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('先不装'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('继续安装'),
+              ),
+            ],
+          ),
+        );
+        if (go != true) {
+          // 用户选「先不装」：把已下载的包删掉。
+          // 不删的话它留在 cacheDir/updates，下次检查更新会命中
+          // 「大小相等 + 哈希为空 → 直接复用」，立刻再弹一次同样的确认，
+          // 而且每次取消都白占一个约 20 MB 的包（中-8）。
+          try {
+            final File stale = File(res.path);
+            if (stale.existsSync()) await stale.delete();
+          } catch (_) {}
+          if (!mounted) return;
+          setState(() {
+            _busy = false;
+            _error = '已取消安装（安装包校验不完整）';
+          });
+          return; // finally 里会 TaskCenter.finish()
+        }
+        Log.warn('APK 更新：$ask（用户选择继续）');
+      }
       setState(() => _step = '正在打开安装界面…');
       final bool opened = await installApk(res.path);
       if (!mounted) return;

@@ -29,6 +29,52 @@ class MiniPlayerPlugin(
     private var channel: MethodChannel? = null
     private var preparedDocId: String? = null
 
+    // 静态 sink 会捕获插件实例；持有引用才能在 dispose 时按「身份」反注册，
+    // 避免引擎重建后旧实例把新实例的 sink 清掉（2026-11-27 审查 T-19）。
+    private val seekSinkLambda: (Long) -> Unit = { posMs ->
+        runCatching { player?.seekTo(posMs.toInt()) }
+        val ctx = appContext
+        ctx?.let { c ->
+            player?.let { p ->
+                PlaybackNotificationService.update(
+                    c, lastTitle, lastArtist,
+                    runCatching { p.isPlaying }.getOrNull() == true,
+                    posMs,
+                    runCatching { p.duration.toLong() }.getOrDefault(0L),
+                    lastCover
+                )
+            }
+        }
+    }
+    private val commandSinkLambda: (String) -> Unit = { cmd ->
+        val ctx = appContext
+        when (cmd) {
+            // 通知栏 play 必须尊重焦点申请结果，否则与别的 App 同时出声
+            "play" -> { if (requestFocus()) runCatching { player?.start() } }
+            "pause" -> runCatching { player?.pause() }
+            "stop" -> {
+                stop()
+                ctx?.let { PlaybackNotificationService.stop(it) }
+            }
+            else -> {
+                android.util.Log.d("MOPlayerCmd", "plugin-forward cmd=$cmd")
+                MethodChannel(engine.dartExecutor.binaryMessenger, CHANNEL)
+                    .invokeMethod("onCommand", cmd)
+            }
+        }
+        ctx?.let { c ->
+            player?.let { p ->
+                PlaybackNotificationService.update(
+                    c, lastTitle, lastArtist,
+                    runCatching { p.isPlaying }.getOrNull() == true,
+                    runCatching { p.currentPosition.toLong() }.getOrDefault(0L),
+                    runCatching { p.duration.toLong() }.getOrDefault(0L),
+                    lastCover
+                )
+            }
+        }
+    }
+
     /// 音频焦点请求（0.2.96 的播放只设了 AudioAttributes，没申请焦点——
     /// 结果与其它音乐 App 同时出声）。API 26+ 用 AudioFocusRequest，
     /// 更早版本走废弃的 requestAudioFocus 重载。
@@ -172,54 +218,9 @@ class MiniPlayerPlugin(
                 }
             }
         }
-        // 通知卡进度条拖动（0.3.2）：直接在播放器上 seek，然后按新位置刷通知。
-        // 不绕 Dart：Dart 的 250ms 轮询稍后自会对上，通知先保真。
-        PlaybackNotificationService.seekSink = { posMs ->
-            runCatching { player?.seekTo(posMs.toInt()) }
-            val ctx = appContext
-            ctx?.let { c ->
-                player?.let { p ->
-                    PlaybackNotificationService.update(
-                        c, lastTitle, lastArtist,
-                        runCatching { p.isPlaying }.getOrNull() == true,
-                        posMs,
-                        runCatching { p.duration.toLong() }.getOrDefault(0L),
-                        lastCover
-                    )
-                }
-            }
-        }
-        // 通知按钮 / 蓝牙线控的命令 → 转发给 Dart 侧处理
-        // （play/pause/stop 由插件本地直接执行；next/prev 必须由 Dart 选下一首）
-        PlaybackNotificationService.commandSink = { cmd ->
-            val ctx = appContext
-            when (cmd) {
-                "play" -> { requestFocus(); runCatching { player?.start() } }
-                "pause" -> runCatching { player?.pause() }
-                "stop" -> {
-                    stop()
-                    ctx?.let { PlaybackNotificationService.stop(it) }
-                }
-                else -> {
-                    // next/prev 等「选曲」类命令：交给 Dart 决定播哪首
-                    // 探针（0.3.5）：记录转发给 Dart 的动作；修完保留
-                    android.util.Log.d("MOPlayerCmd", "plugin-forward cmd=$cmd")
-                    MethodChannel(messenger, CHANNEL).invokeMethod("onCommand", cmd)
-                }
-            }
-            // 命令执行后刷新通知（播放态可能变了）
-            ctx?.let { c ->
-                player?.let { p ->
-                    PlaybackNotificationService.update(
-                        c, lastTitle, lastArtist,
-                        runCatching { p.isPlaying }.getOrNull() == true,
-                        runCatching { p.currentPosition.toLong() }.getOrDefault(0L),
-                        runCatching { p.duration.toLong() }.getOrDefault(0L),
-                        lastCover
-                    )
-                }
-            }
-        }
+        // 通知卡进度条拖动 / 通知按钮：注册字段持有的 lambda，dispose 时可反注册。
+        PlaybackNotificationService.seekSink = seekSinkLambda
+        PlaybackNotificationService.commandSink = commandSinkLambda
     }
 
     /// 通知卡显示用的元数据（由 Dart 在 play 时带给原生）
@@ -292,5 +293,19 @@ class MiniPlayerPlugin(
     private fun stop() {
         releasePlayerOnly()
         abandonFocus()
+    }
+
+    /// 引擎清理时调用：反注册静态 sink、释放播放器与音频焦点、断开 MethodChannel。
+    /// 用 === 身份比较：新插件先 attach 覆盖了 sink 时，旧实例 dispose 不会误清新 sink。
+    fun dispose() {
+        if (PlaybackNotificationService.commandSink === commandSinkLambda) {
+            PlaybackNotificationService.commandSink = null
+        }
+        if (PlaybackNotificationService.seekSink === seekSinkLambda) {
+            PlaybackNotificationService.seekSink = null
+        }
+        stop()
+        channel?.setMethodCallHandler(null)
+        channel = null
     }
 }

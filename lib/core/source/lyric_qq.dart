@@ -32,6 +32,14 @@ class QqLyricSource implements LyricSource {
   /// 最多对几条候选去取歌词（每条都要再发一次请求）。
   static const int maxLyricFetch = 2;
 
+  /// 搜索与取词的 Referer 不同，不能合并成一个。
+  static Map<String, String> get searchHeaders => <String, String>{
+        'Referer': Uri.https('y.qq.com', '/').toString(),
+      };
+  static Map<String, String> get lyricHeaders => <String, String>{
+        'Referer': Uri.https('y.qq.com', '/portal/player.html').toString(),
+      };
+
   @override
   Future<List<LyricHit>> search(LyricQuery q,
       {TextFetcher? text, JsonFetcher? json}) async {
@@ -42,10 +50,10 @@ class QqLyricSource implements LyricSource {
     // Http.getJson / getText 还有 headers / timeout 两个必填参数，这里包一层对齐契约
     final JsonFetcher getJson = json ??
         (String url, Map<String, String>? params) =>
-            Http.getJson(url, params, null, Http.readTimeoutCnMs);
+            Http.getJson(url, params, searchHeaders, Http.readTimeoutCnMs);
     final TextFetcher getText = text ??
         (String url, Map<String, String>? params) =>
-            Http.getText(url, params, null, Http.readTimeoutCnMs);
+            Http.getText(url, params, lyricHeaders, Http.readTimeoutCnMs);
 
     final Map<String, Object> body = <String, Object>{
       'comm': <String, Object>{'ct': 19, 'cv': 1859, 'uin': 0},

@@ -63,7 +63,7 @@ Future<void> main(List<String> args) async {
       final String head = text.length > 60 ? text.substring(0, 60) : text;
       print('✓ $label  ${sw.elapsedMilliseconds}ms  ${head.replaceAll('\n', ' ')}');
     } else {
-      print('✗ $label  ${sw.elapsedMilliseconds}ms  ${Http.lastError}');
+      print('✗ $label  ${sw.elapsedMilliseconds}ms  ${Http.lastErrorFor(c[1])}');
     }
   }
   print('');

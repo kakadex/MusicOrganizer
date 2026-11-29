@@ -58,19 +58,36 @@ abstract final class CsvExport {
   }
 
   /// 单字段转义：含逗号 / 引号 / 换行才加引号，内部引号翻倍。
+  ///
+  /// 另外做**公式注入防护**：Excel / WPS / LibreOffice 会把以
+  /// `=` `+` `-` `@` 开头的单元格当公式执行。歌名、专辑名由第三方文件决定，
+  /// 曲库里出现一个叫 `=HYPERLINK("http://x","点我")` 的标题，用户打开 CSV
+  /// 就会触发（中-可选：CSV 公式注入）。这类单元格前面加一个单引号，
+  /// 让表格软件按纯文本处理，肉眼看到的内容不变。
   static String esc(String? value) {
     if (value == null || value.isEmpty) return '';
+    String v = value;
+    // 公式起手字符：= + - @，以及制表符 / 回车（部分软件会先跳过再解析公式）
+    final int first = v.codeUnitAt(0);
+    if (first == 0x3D || // =
+        first == 0x2B || // +
+        first == 0x2D || // -
+        first == 0x40 || // @
+        first == 0x09 || // \t
+        first == 0x0D) {
+      v = "'$v";
+    }
     bool need = false;
-    for (final int c in value.codeUnits) {
+    for (final int c in v.codeUnits) {
       if (c == 0x2C || c == 0x22 || c == 0x0A || c == 0x0D) {
         need = true;
         break;
       }
     }
-    if (!need) return value;
+    if (!need) return v;
     final StringBuffer sb = StringBuffer();
     sb.write('"');
-    for (final int c in value.codeUnits) {
+    for (final int c in v.codeUnits) {
       if (c == 0x22) sb.write('"');
       sb.writeCharCode(c);
     }

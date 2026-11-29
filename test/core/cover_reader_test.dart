@@ -49,4 +49,15 @@ void main() {
     expect(CoverArt.isPng(fakePng(600, 600)), isTrue);
     expect(CoverReader.read(Uint8List(4), '.mp3'), isNull);
   });
+
+  test('FLAC PICTURE 块越界时返回 null 而不是抛 RangeError（T-11）', () {
+    // fLaC + PICTURE 块(type=6, blockLen=0x0003E800=256000) 但只给 20 字节 payload
+    final Uint8List truncated = concat(<Uint8List>[
+      Uint8List.fromList(<int>[0x66, 0x4C, 0x61, 0x43]),
+      Uint8List.fromList(<int>[0x86, 0x03, 0xE8, 0x00]), // last=1,type=6,len=256000
+      Uint8List(20),
+    ]);
+    expect(() => CoverReader.read(truncated, '.flac'), returnsNormally);
+    expect(CoverReader.read(truncated, '.flac'), isNull);
+  });
 }

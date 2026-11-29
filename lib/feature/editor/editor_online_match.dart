@@ -18,7 +18,8 @@ import '../../core/source/aggregator.dart';
 Future<Map<String, String>?> showOnlineMatch(
     BuildContext context, VFile file, Tags current) async {
   final Query q = LocalQuery.forFile(file, current);
-  showMoSheet<void>(
+  final MoSheetGuard loading = MoSheetGuard();
+  loading.track(showMoSheet<void>(
     context,
     title: '正在联网匹配…',
     children: <Widget>[
@@ -27,13 +28,14 @@ Future<Map<String, String>?> showOnlineMatch(
         child: Center(child: CircularProgressIndicator()),
       ),
     ],
-  );
+  ));
   // 手动匹配：这里正是「本地标签可能错了」的场景，不能按本地艺人严格筛
   // （否则想修错标签时，正确答案会被一起筛掉），只把不像的排到后面。
   final AggregateResult agg = await Aggregator.tagCandidates(
       q, chinese: LocalQuery.chinese(q), verify: false);
   if (!context.mounted) return null;
-  Navigator.of(context).pop();
+  // 用户提前关掉加载面板时不能再 pop，否则编辑器会被连带关闭、丢掉未保存修改。
+  loading.popIfOpen(context);
   if (agg.candidates.isEmpty) {
     moSnack(context, '没有查到候选');
     return null;

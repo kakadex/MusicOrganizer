@@ -239,7 +239,11 @@ Future<void> _confirmAndRun(
   // 不手动清，列表里这些歌会继续显示刚删掉的那张图（标签已经刷新，只有封面
   // 停在旧状态），看着像没删成功。编辑器保存后也是这么清的。
   if (touched.isNotEmpty) {
-    CoverCache.instance.clear();
+    // 逐首定向失效，只清被清标签的曲目；整库 clear() 会误伤其余曲库
+    // 的封面内存命中（2026-11-27 审查 T-03）。
+    for (final VFile f in touched) {
+      CoverCache.instance.invalidate(f);
+    }
     await repo.loadMeta(only: touched);
   }
   if (!context.mounted) return;

@@ -80,8 +80,15 @@ class MainActivity : FlutterActivity() {
      * provider、挡住别人的请求。Dart 侧把令牌置位后，排队任务在执行前先看一眼，
      * 已取消就直接返回错误、不碰磁盘。
      */
-    private val cancelledTokens: MutableSet<String> =
-        java.util.Collections.synchronizedSet(mutableSetOf())
+    // 按插入顺序淘汰，超过 256 个才移除最老的；旧实现 >32 就 clear()，
+    // 会把仍在排队的任务令牌一并清掉，导致取消失效（2026-11-27 审查 T-19）。
+    private val cancelledTokens = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, Long>() {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<String, Long>?
+            ): Boolean = size > 256
+        }
+    )
 
     /// 回主线程用：MethodChannel 的结果只能在平台主线程回调。
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -96,6 +103,8 @@ class MainActivity : FlutterActivity() {
         )
         hostChannel = host
         // 应用内迷你播放器（单曲试听）：独立通道，生命周期跟引擎走
+        // 防御：configureFlutterEngine 理论可能重复调用，先清掉旧实例避免泄漏。
+        miniPlayer?.dispose()
         miniPlayer = MiniPlayerPlugin(
             flutterEngine,
             contentResolver,
@@ -227,9 +236,7 @@ class MainActivity : FlutterActivity() {
                 "cancelBatch" -> {
                     val t = call.argument<String>("token") ?: ""
                     if (t.isNotEmpty()) {
-                        cancelledTokens.add(t)
-                        // 取消完顺手清掉，避免长期运行时集合只增不减
-                        if (cancelledTokens.size > 32) cancelledTokens.clear()
+                        cancelledTokens[t] = SystemClock.elapsedRealtime()
                     }
                     result.success(null)
                 }
@@ -575,7 +582,7 @@ class MainActivity : FlutterActivity() {
         val started = SystemClock.uptimeMillis()
         val task = Runnable {
             // 排队期间用户已经取消了这一批：直接返回，不碰磁盘/provider。
-            if (token != null && token.isNotEmpty() && cancelledTokens.contains(token)) {
+            if (token != null && token.isNotEmpty() && cancelledTokens.containsKey(token)) {
                 mainHandler.post {
                     runCatching { result.error("E_CANCELLED", "已取消", null) }
                 }
@@ -662,7 +669,12 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {        // 已经排队的任务让它跑完（结果发不出去由上面 runCatching 兜住），
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        // 引擎清理时释放播放器、音频焦点、静态 sink 与通知（T-19）。
+        miniPlayer?.dispose()
+        miniPlayer = null
+        PlaybackNotificationService.stop(applicationContext)
+        // 已经排队的任务让它跑完（结果发不出去由上面 runCatching 兜住），
         // 只关入口不再接收新调用。
         safIo.shutdown()
         safIoUi.shutdown()

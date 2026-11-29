@@ -259,10 +259,15 @@ abstract final class Log {
     s = s.replaceAllMapped(RegExp(r'''[A-Za-z]:[\\/][^\s"'<>|]*'''), _keepTail);
     s = s.replaceAllMapped(RegExp(r'''/(?:[^\s"'<>|/]+/)+'''), _keepTail);
     // 凭据：token / password / secret / key = 值（replaceAll 不支持 $1，必须用 Mapped）
+    // access_token 的 token 前是下划线，\b 在这里不成立，必须把整个词列出来。
     s = s.replaceAllMapped(
-        RegExp(r'\b(token|password|passwd|secret|api[_-]?key|access[_-]?key)\s*[=:]\s*\S+',
+        RegExp(r'\b(token|password|passwd|secret|api[_-]?key|access[_-]?key|'
+            r'access[_-]?token|refresh[_-]?token)\s*[=:]\s*\S+',
             caseSensitive: false),
         (Match m) => '${m.group(1)}=***');
+    // Bearer sk-xxxx 形态的令牌（PRIVACY.md 承诺的「凭据类 key=value」同级）。
+    s = s.replaceAllMapped(RegExp(r'\bBearer\s+\S+', caseSensitive: false),
+        (Match m) => 'Bearer ***');
     s = s.replaceAll(contentMark, 'content://***');
     s = s.replaceAll(fileMark, 'file://***');
     return s;
@@ -284,11 +289,21 @@ abstract final class Log {
     if (lines.isEmpty) return '';
     return lines.take(6).map((String l) {
       final String t = l.trim();
-      // 只留「函数名(文件:行)」里的函数名
+      // 只留「函数名(文件:行)」里的函数名。
+      // 堆栈帧形如 "#0      Foo.build (package:a/b.dart:1:2)"：必须先剥掉
+      // 开头的 #N 帧号，再取函数名；否则 indexOf(' ') 命中 #0 后的空格，
+      // 函数名整段丢失，日志里只剩 #0/#1/#2，无法定位崩溃点。
       final int paren = t.indexOf('(');
-      final String fn = paren > 0 ? t.substring(0, paren) : t;
-      final int at = fn.indexOf(' ');
-      return at > 0 ? fn.substring(0, at) : fn;
+      String fn = (paren > 0 ? t.substring(0, paren) : t).trim();
+      if (fn.startsWith('#')) {
+        final int space = fn.indexOf(' ');
+        if (space > 0) fn = fn.substring(space + 1).trim();
+      }
+      // 不再按空格二次截断：函数名本身可以含空格，
+      // 如 "Foo.build.<anonymous closure>"、"<asynchronous suspension>"。
+      // 旧实现 `at = fn.indexOf(' ')` 会把它们切成
+      // "Foo.build.<anonymous" 和 "<asynchronous"，排障时认不出真实帧（中-6）。
+      return fn;
     }).join(' / ');
   }
 

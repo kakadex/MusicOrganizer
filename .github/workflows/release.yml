@@ -37,6 +37,10 @@ jobs:
       - name: Dependencies
         run: flutter pub get
 
+      # 与 ci.yml 同一道门禁：版本戳与源码哈希不符时拒绝出包（T-20）。
+      - name: Check version stamp
+        run: dart run tools/stamp-version.dart --check
+
       - name: Analyze
         run: flutter analyze
 
@@ -94,6 +98,10 @@ jobs:
 
       - name: Dependencies
         run: flutter pub get
+
+      # 与 ci.yml 同一道门禁：版本戳与源码哈希不符时拒绝出包（T-20）。
+      - name: Check version stamp
+        run: dart run tools/stamp-version.dart --check
 
       - name: Build Windows
         run: flutter build windows --release

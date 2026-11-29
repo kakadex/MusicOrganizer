@@ -535,7 +535,8 @@ class _SettingsPageState extends State<SettingsPage> {
       if (text != null && text.trim().isNotEmpty) {
         reached.add(label);
       } else {
-        lastWhy = Http.lastError.isEmpty ? '无响应' : Http.lastError;
+        final String why = Http.lastErrorFor(url);
+        lastWhy = why.isEmpty ? '无响应' : why;
       }
     }
     if (!mounted) return;

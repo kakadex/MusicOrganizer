@@ -93,5 +93,38 @@ void main() {
       expect(NameTemplate.render('{artist} - {title}', NameTemplate.fields(t), '.flac'),
           'Beyond - 光辉岁月.flac');
     });
+
+    test('超长名截断仍保留扩展名（T-14）', () {
+      final Tags t = Tags();
+      t.put('artist', 'A' * 60);
+      t.put('title', 'B' * 60);
+      final String name = NameTemplate.render(
+          '{artist} - {title}', NameTemplate.fields(t), '.mp3');
+      expect(name.endsWith('.mp3'), isTrue);
+      expect(name.length <= 90, isTrue);
+    });
+
+    test('显式 {ext} 模板的超长名也保留扩展名（中-5 回归）', () {
+      // 旧实现只给「自动补扩展名」分支留了预算，{title}.{ext} 仍走
+      // substring(0, 90)，87 字符标题就把 .mp3 切掉了。
+      // 后果：改名后扫描认不出音频，文件在曲库里「消失」。
+      // 边界值 87 是实测的失败起点（86 恰好还能过），必须覆盖。
+      for (final int len in <int>[86, 87, 88, 90, 100, 150]) {
+        final Tags t = Tags()..put('title', 'X' * len);
+        final String name = NameTemplate.render(
+            '{title}.{ext}', NameTemplate.fields(t), '.mp3');
+        expect(name.toLowerCase().endsWith('.mp3'), isTrue,
+            reason: '标题 $len 字符时扩展名不能被截掉，实际=$name');
+        expect(name.length <= 90, isTrue,
+            reason: '标题 $len 字符时总长应 ≤90，实际=${name.length}');
+      }
+    });
+
+    test('短名在 {ext} 模板下不受影响', () {
+      final Tags t = Tags()..put('title', '正常标题');
+      final String name =
+          NameTemplate.render('{title}.{ext}', NameTemplate.fields(t), '.mp3');
+      expect(name, '正常标题.mp3');
+    });
   });
 }

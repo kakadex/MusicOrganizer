@@ -30,7 +30,8 @@ Future<void> runMediaImport(BuildContext context) async {
     return;
   }
   if (!context.mounted) return;
-  showMoSheet<void>(
+  final MoSheetGuard loading = MoSheetGuard();
+  loading.track(showMoSheet<void>(
     context,
     title: '正在扫系统媒体库…',
     children: <Widget>[
@@ -39,7 +40,7 @@ Future<void> runMediaImport(BuildContext context) async {
         child: Center(child: CircularProgressIndicator()),
       ),
     ],
-  );
+  ));
   List<MediaTrack> tracks;
   try {
     tracks = await MediaImport.scan();
@@ -47,7 +48,8 @@ Future<void> runMediaImport(BuildContext context) async {
     tracks = <MediaTrack>[];
   }
   if (!context.mounted) return;
-  Navigator.of(context).pop();
+  // 用户若已手势关掉加载面板，这里不能再 pop——否则关掉的是父页面。
+  loading.popIfOpen(context);
   // 已在曲库目录里的（系统媒体库会把它们也扫进来）和已经导入过的都不再列，
   // 否则用户会以为「系统媒体库＝我授权过的那个文件夹」，点一下又复制一份。
   final Set<String> known = <String>{

@@ -30,6 +30,39 @@ class UpdateOutcome {
   final List<String> failures;
 }
 
+/// 把 Gitee / GitHub 两侧的结果合成一个。
+///
+/// 抽成顶层纯函数供单测直接调用：测试复刻生产判定曾是「假绿」
+/// （测试里的副本漏了「所有来源都没拿到版本信息」分支仍全绿，T-21）。
+UpdateOutcome mergeOutcomes(UpdateOutcome a, UpdateOutcome b) {
+  final Release? ra = a.release, rb = b.release;
+  Release? win;
+  String source;
+  if (ra != null && rb != null) {
+    final int cmp = AppUpdate.compare(rb.version, ra.version);
+    win = cmp > 0 ? rb : ra;
+    source = cmp > 0 ? b.source : a.source;
+    final List<String> notes = <String>[
+      if (a.failures.isNotEmpty) 'Gitee：${a.failures.first}',
+      if (b.failures.isNotEmpty) 'GitHub：${b.failures.first}',
+    ];
+    if (notes.isNotEmpty) source = '$source（${notes.join('；')}）';
+  } else if (ra != null) {
+    win = ra;
+    source = a.source;
+  } else if (rb != null) {
+    win = rb;
+    source = b.source;
+  } else {
+    source = '';
+  }
+  final List<String> failures = <String>[...a.failures, ...b.failures];
+  if (win == null) {
+    failures.add('所有来源都没拿到版本信息');
+  }
+  return UpdateOutcome(release: win, source: source, failures: failures);
+}
+
 /// 更新检查（纯网络，不碰设置）。
 abstract final class UpdateCheck {
   /// Gitee 与 GitHub 各查一轮（清单 → 接口），并行发出；任何一侧拿到版本
@@ -55,37 +88,8 @@ abstract final class UpdateCheck {
         await Future.wait(<Future<UpdateOutcome>>[cn, gh]);
     final UpdateOutcome a = both[0], b = both[1];
 
-    // 两侧都有版本：版本号高的赢；相同取先完成的一侧（Gitee 在前）。
-    // 一侧失败：另一侧直接用，失败原因照记（界面能看到哪边没查到）。
-    final Release? ra = a.release, rb = b.release;
-    Release? win;
-    String source;
-    if (ra != null && rb != null) {
-      final int cmp = AppUpdate.compare(rb.version, ra.version);
-      win = cmp > 0 ? rb : ra;
-      source = cmp > 0 ? b.source : a.source;
-      // 任一侧有失败原因都标出来：典型场景是「一边忘了更新清单」，用户能
-      // 在来源里直接看到哪边不对劲，而不是只看到干巴巴的来源名。
-      final List<String> notes = <String>[
-        if (a.failures.isNotEmpty) 'Gitee：${a.failures.first}',
-        if (b.failures.isNotEmpty) 'GitHub：${b.failures.first}',
-      ];
-      if (notes.isNotEmpty) source = '$source（${notes.join('；')}）';
-    } else if (ra != null) {
-      win = ra;
-      source = a.source;
-    } else if (rb != null) {
-      win = rb;
-      source = b.source;
-    } else {
-      source = '';
-    }
-    final List<String> failures = <String>[...a.failures, ...b.failures];
-    if (win == null) {
-      failures.add('所有来源都没拿到版本信息');
-    }
-    return UpdateOutcome(
-        release: win, source: source, failures: failures);
+    // 合成逻辑抽成纯函数，测试直接调用它，不再复刻（T-21）。
+    return mergeOutcomes(a, b);
   }
 
   /// 查一个站：清单 → 接口，失败自动退到接口。
@@ -111,8 +115,8 @@ abstract final class UpdateCheck {
       final String? text =
           await Http.getText(url, null, null, timeout, ignoreBreaker: true);
       if (text == null) {
-        final String why = Http.lastError.isEmpty ? '无响应' : Http.lastError;
-        failures.add('$label 清单：无法访问或超时（$why）');
+        final String why = Http.lastErrorFor(url);
+        failures.add('$label 清单：无法访问或超时（${why.isEmpty ? '无响应' : why}）');
         return null;
       }
       final Release? r = AppUpdate.parseManifest(text, url);
@@ -138,8 +142,8 @@ abstract final class UpdateCheck {
         ignoreBreaker: true,
       );
       if (json == null) {
-        final String why = Http.lastError.isEmpty ? '无响应' : Http.lastError;
-        failures.add('$label 接口：无法访问、超时或返回为空（$why）');
+        final String why = Http.lastErrorFor(url);
+        failures.add('$label 接口：无法访问、超时或返回为空（${why.isEmpty ? '无响应' : why}）');
         return null;
       }
       final Release? r = AppUpdate.parseRelease(json);

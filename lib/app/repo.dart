@@ -1041,6 +1041,10 @@ class Repo extends ChangeNotifier {
     unawaited(CoverThumbCache.instance.remove(f));
     // 打包存储里那张也作废（0.2.93）：不然换了封面还显示旧图
     CoverPackStore.instance.remove(f);
+    // 内存里解好的字节也要作废：上面三处清的都是磁盘侧，
+    // CoverCache._bytes 是另一份独立缓存，不清就会一直显示旧图
+    // 直到进程重启（封面页撤销后仍显示旧封面的根因，见 中-9）。
+    CoverCache.instance.invalidate(f);
     _reindex(f);
   }
 
@@ -1064,6 +1068,11 @@ class Repo extends ChangeNotifier {
     // 打包存储同样清理（0.2.93）
     for (final VFile f in files) {
       CoverPackStore.instance.remove(f);
+    }
+    // 内存封面缓存也要清（中-9）：否则批量写完 / 撤销后列表仍显示旧图，
+    // 只有重启进程才恢复。
+    for (final VFile f in files) {
+      CoverCache.instance.invalidate(f);
     }
   }
 

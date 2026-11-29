@@ -30,6 +30,13 @@ class NeteaseLyricSource implements LyricSource {
   /// 最多对几条候选去取歌词（每条都要再发一次请求）。
   static const int maxLyricFetch = 2;
 
+  /// 匿名搜索必须带的头；默认 fetcher 未注入时由这里提供。
+  /// 对照 tag 源 netease.dart 的同类实现。
+  static Map<String, String> get headers => <String, String>{
+        'Referer': Uri.https('music.163.com', '/').toString(),
+        'Cookie': 'appver=2.0.2',
+      };
+
   @override
   Future<List<LyricHit>> search(LyricQuery q,
       {TextFetcher? text, JsonFetcher? json}) async {
@@ -40,7 +47,7 @@ class NeteaseLyricSource implements LyricSource {
     // Http.getJson 还有 headers / timeout 两个必填参数，这里包一层对齐契约
     final JsonFetcher get = json ??
         (String url, Map<String, String>? params) =>
-            Http.getJson(url, params, null, Http.readTimeoutCnMs);
+            Http.getJson(url, params, headers, Http.readTimeoutCnMs);
 
     final Object? payload = await get(Endpoints.urlOf(key, 0), <String, String>{
       's': term,

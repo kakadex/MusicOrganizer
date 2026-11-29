@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../model/tags.dart';
+import 'tag_text.dart';
 
 class _Item {
   Uint8List value = Uint8List(0);
@@ -19,7 +20,9 @@ class _Item {
       : value = v,
         binary = true;
 
-  String text() => utf8.decode(value);
+  // 严格 utf8.decode 遇到 GBK/损坏字节会抛 FormatException，
+  // 一项坏值就让整份 APE 尾标签被上层 catch 丢掉。走公共容错层。
+  String text() => TagText.decodeUtf8(value);
 }
 
 class _Loc {

@@ -36,6 +36,12 @@ jobs:
       # 于是 javac 报 `package dev.flutter.plugins.integration_test does not exist`。
       # pub get 本身有缓存，省这一步没意义。
 
+      # 版本戳一致性门禁：lib/ 源码改了却没重跑 stamp-version 时，
+      # version.dart 里的哈希后缀会和源码实算不符——必须在 CI 拦住，
+      # 否则构建产物的版本串与分发说明对不上（2026-11-27 审查 T-20）。
+      - name: Check version stamp
+        run: dart run tools/stamp-version.dart --check
+
       - name: Analyze
         run: flutter analyze --fatal-infos
 

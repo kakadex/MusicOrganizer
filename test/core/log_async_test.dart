@@ -57,6 +57,47 @@ void main() {
     expect(text, contains('[E]'), reason: '错误日志带 E 标记');
   });
 
+  test('错误堆栈保留函数名，不只剩 #0/#1', () async {
+    await Log.init();
+    Log.error(
+      'boom',
+      stack: StackTrace.fromString(
+        '#0      Foo.build (package:a/b.dart:1:2)\n'
+        '#1      main (package:a/main.dart:3:4)',
+      ),
+    );
+
+    final String text = await readAll();
+    expect(text, contains('Foo.build'), reason: '函数名不能丢');
+    expect(text, contains('main'), reason: '第二帧函数名不能丢');
+  });
+
+  test('含空格的函数名要完整保留（中-6 回归）', () async {
+    // 旧实现剥掉 #N 之后还有一次 indexOf(' ') 截断，把这类帧切坏：
+    //   "Foo.build.<anonymous closure>" -> "Foo.build.<anonymous"
+    //   "<asynchronous suspension>"     -> "<asynchronous"
+    // 排障时认不出真实帧。
+    await Log.init();
+    Log.error(
+      'boom2',
+      stack: StackTrace.fromString(
+        '#0      Foo.build.<anonymous closure> (package:a/b.dart:1:2)\n'
+        '#1      <asynchronous suspension>\n'
+        '#2      _RootZone.runUnary (dart:async/zone.dart:1618:9)',
+      ),
+    );
+
+    final String text = await readAll();
+    expect(text, contains('Foo.build.<anonymous closure>'),
+        reason: '闭包后缀不能被截掉');
+    expect(text, contains('<asynchronous suspension>'),
+        reason: '异步帧标记不能被截断');
+    expect(text, contains('_RootZone.runUnary'),
+        reason: '带下划线的普通函数名要完整');
+    expect(text, isNot(contains('Foo.build.<anonymous /')),
+        reason: '不应出现被截断的形态');
+  });
+
   test('readTail 会先把队列写进去再读', () async {
     await Log.init();
     Log.info('还没写盘的一行');

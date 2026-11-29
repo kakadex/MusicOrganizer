@@ -23,7 +23,8 @@ const int kCoverMaxBytes = 8 * 1024 * 1024;
 Future<Uint8List?> pickOnlineCover(
     BuildContext context, VFile file, Tags current) async {
   final Query q = LocalQuery.forFile(file, current);
-  showMoSheet<void>(
+  final MoSheetGuard loading = MoSheetGuard();
+  loading.track(showMoSheet<void>(
     context,
     title: '正在找封面…',
     children: <Widget>[
@@ -32,11 +33,12 @@ Future<Uint8List?> pickOnlineCover(
         child: Center(child: CircularProgressIndicator()),
       ),
     ],
-  );
+  ));
   final AggregateResult agg = await Aggregator.tagCandidates(
       q, chinese: LocalQuery.chinese(q), preferCover: true);
   if (!context.mounted) return null;
-  Navigator.of(context).pop();
+  // 用户提前关掉加载面板时不能再 pop，否则编辑器会被连带关闭、丢掉未保存修改。
+  loading.popIfOpen(context);
   final List<Candidate> withCover = agg.candidates
       .where((Candidate c) => c.coverUrl.trim().isNotEmpty)
       .toList();

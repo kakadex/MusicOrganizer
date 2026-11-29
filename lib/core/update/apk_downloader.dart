@@ -24,6 +24,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../net/proxy_settings.dart';
 import 'sha256.dart';
 
 /// 下载进度。
@@ -69,7 +70,10 @@ Future<HttpClientResponse> openHttpConnection(
     Uri url, Map<String, String> headers) async {
   final HttpClient client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 20)
-    ..idleTimeout = const Duration(seconds: 30);
+    ..idleTimeout = const Duration(seconds: 30)
+    // 与「检查更新」走同一个代理配置：否则配了代理的用户
+    // 检查更新通、下载不通（2026-11-27 审查 T-06）。
+    ..findProxy = NetworkProxy.findProxy;
   try {
     final HttpClientRequest req = await client.getUrl(url);
     req.followRedirects = false; // 自己跟，保证每一跳都带 Range

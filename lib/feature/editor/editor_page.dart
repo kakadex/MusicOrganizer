@@ -385,6 +385,8 @@ class _EditorPageState extends State<EditorPage> {
       final VFile target =
           await RawWrite.ensureFile(store, dir, 'cover.jpg', 'image/jpeg');
       await RawWrite.bytes(store, target, art);
+      // 导出的是目录级 sidecar cover.jpg，影响同目录多首曲目，
+      // 这里保留整库清：单文件定向失效不足以覆盖目录级变更。
       CoverCache.instance.clear();
       if (mounted) moSnack(context, '已导出到同目录 cover.jpg');
     } catch (e) {
@@ -506,7 +508,9 @@ class _EditorPageState extends State<EditorPage> {
       return;
     }
     Repo.instance.invalidate(widget.file);
-    CoverCache.instance.clear();
+    // 只失效当前这首的封面内存条目；整库 clear() 会让其余曲目滚动时
+    // 集体失去内存命中（2026-11-27 审查 T-03）。
+    CoverCache.instance.invalidate(widget.file);
     // 补读一次：invalidate 把内存缓存清了，不重读就回列表，这一行会只剩
     // 文件名（标题 / 歌手 / 封面全空），得手动下拉一次才恢复。
     await Repo.instance.loadMeta(only: <VFile>[widget.file]);
