@@ -146,6 +146,13 @@ abstract final class AppUpdate {
   }
 
   /// 相对路径拼绝对地址：清单在 `.../dist/latest.txt`，apk 写 `dist/x.apk`。
+  ///
+  /// **维护 `dist/latest.txt` 时必须把 `apk=` / `zip=` 写成绝对地址**（现状就是）。
+  /// 原因：下载侧对跳转有主机白名单（见 `apk_downloader.dart` 的
+  /// `isTrustedDownloadHost`）。若清单里写相对路径，下载地址会被拼到**清单所在的
+  /// 域名**下 —— 用户若把「版本清单」端点改到加速镜像，拼出来的就是镜像域名，
+  /// 会被白名单拒掉，表现为「用加速器的人反而下不了包」（2026-11-29 实测确认）。
+  /// 写成绝对地址就没有这个问题：镜像只影响清单获取，下载仍走官方域。
   static String resolve(String manifestUrl, String rel) {
     final String r = rel.trim();
     if (r.isEmpty) return '';

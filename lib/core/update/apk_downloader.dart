@@ -406,6 +406,17 @@ class ApkDownloader {
 /// - Gitee：`gitee.com` → `gitee.com/attach_files/...` → **`foruda.gitee.com`**
 /// - GitHub：`github.com` → `release-assets.githubusercontent.com` → 200
 /// 漏一个域就等于把正常更新拦死。新增发布渠道时必须重测链路并补进来。
+///
+/// **教训（2026-11-29）**：这份清单第一版是凭印象写的（写了
+/// `giteeusercontent.com`，漏了 `foruda.gitee.com`），结果**没配代理的普通用户
+/// 下载更新会被自己的防护拦死**。防护类逻辑「误拦」比「不防」更糟：
+/// 不防只是不安全，误拦是功能全废。规则定好后必须拿真实 URL 跑一遍跳转链路。
+///
+/// **加速器 / 代理不影响本判定**（实测）：
+/// hosts 劫持、系统代理、应用内 HTTP 代理、TLS 隧道等都只改「怎么到达」，
+/// 不改 URL 里的主机名文本；`Location` 头由目标服务器给出，代理通常不改写。
+/// 唯一例外是透明网关把 Location 改写成自己的域名 —— 那种会被拒绝，
+/// 但此时用户本来也拿不到正确的包，拦截是对的。
 const Set<String> _trustedDownloadHosts = <String>{
   // 本项目发布页（同时覆盖其 CDN 子域：foruda.gitee.com 等）
   'gitee.com',

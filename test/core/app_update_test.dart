@@ -87,6 +87,39 @@ page=https://gitee.com/kakadex/MusicOrganizer/releases
       expect(r.hasApk, isTrue);
     });
 
+    test('清单里写绝对地址时，镜像源不影响下载主机（加速器场景）', () {
+      // 场景：用户把「版本清单」端点改到加速镜像（国内用户常见做法）。
+      // 只要 latest.txt 里的 apk= 写的是绝对地址，下载仍指向官方域，
+      // 不会被 apk_downloader 的跳转白名单拒掉。
+      // 反过来，如果写成相对路径，就会被拼到镜像域名下然后被拒绝
+      // —— 所以维护 dist/latest.txt 时必须写绝对地址（见 resolve 的注释）。
+      const String absText = '''
+version=0.3.17
+tag=v0.3.17
+apk=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.17/a.apk
+size=20039248
+''';
+      const String mirrorManifest =
+          'https://ghproxy.example.com/github.com/x/latest.txt';
+      final Release? abs =
+          AppUpdate.parseManifest(absText, mirrorManifest);
+      expect(abs, isNotNull);
+      expect(Uri.parse(abs!.apkUrl).host, 'gitee.com',
+          reason: '绝对地址不随清单来源改变主机');
+
+      const String relText = '''
+version=0.3.17
+tag=v0.3.17
+apk=v0.3.17/a.apk
+size=20039248
+''';
+      final Release? rel =
+          AppUpdate.parseManifest(relText, mirrorManifest);
+      expect(rel, isNotNull);
+      expect(Uri.parse(rel!.apkUrl).host, 'ghproxy.example.com',
+          reason: '相对地址会被拼到清单所在域名 —— 这正是要避免的写法');
+    });
+
     test('兼容 key: value，并识别预发布', () {
       const String text = '''
 version: 1.2.3
