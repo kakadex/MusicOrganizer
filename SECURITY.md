@@ -4,8 +4,11 @@
 
 | Version | Supported |
 | --- | --- |
-| Latest `0.2.x` release | Yes |
+| Latest `0.3.x` release | Yes |
 | Older releases | No — please upgrade first |
+
+> 只对**最新一个发布版本**提供安全修复。老版本（含 0.2.x 及更早）不再受理，
+> 请先升级到最新版再复现问题。
 
 ## Reporting a vulnerability
 

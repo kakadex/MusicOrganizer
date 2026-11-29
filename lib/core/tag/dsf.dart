@@ -52,6 +52,11 @@ abstract final class Dsf {
     final int fmtSize = _le64(data, 32);
     if (fmtSize < 52) throw const FormatException('DSF fmt chunk 大小异常');
     final int dataHeadPos = 28 + fmtSize;
+    // 边界：fmtSize 是文件里读出来的，畸形值会让 dataHeadPos 冲破文件末尾，
+    // 下面的 data[dataHeadPos] 直接 RangeError。先证明 12 字节头真的在文件里。
+    if (dataHeadPos < 0 || dataHeadPos + 12 > data.length) {
+      throw const FormatException('DSF data chunk 位置越界');
+    }
     if (!(data[dataHeadPos] == 0x64 &&
         data[dataHeadPos + 1] == 0x61 &&
         data[dataHeadPos + 2] == 0x74 &&
@@ -60,10 +65,15 @@ abstract final class Dsf {
     }
     final int dataSize = _le64(data, dataHeadPos + 4) - 12;
     if (dataSize < 0) throw const FormatException('DSF data chunk 大小异常');
-
-    final Uint8List newTag = Id3.buildTag(values, cover: cover);
+    // 边界：dataSize 同样来自文件头，不能直接拿去算偏移。
+    // 下面有 sublistView(data, audioStart, audioStart + dataSize)，
+    // 畸形大小会让它越界抛 RangeError。这里先证明音频段确实在文件里。
     final int audioStart = dataHeadPos + 12;
     final int metadataOffset = audioStart + dataSize;
+    if (audioStart + dataSize > data.length) {
+      throw const FormatException('DSF data chunk 大小与文件长度不符');
+    }
+    final Uint8List newTag = Id3.buildTag(values, cover: cover);
     final int total = metadataOffset + newTag.length;
 
     final BytesBuilder out = BytesBuilder();

@@ -50,6 +50,33 @@ Windows 解压 zip 后运行 `musicorganizer.exe`（免安装）。
 flutter pub get
 flutter analyze
 flutter test
+
+# 版本戳校验（改了 lib/ 下任何 .dart 都要重新生成）
+dart run tools/stamp-version.dart --check
+dart run tools/stamp-version.dart        # 内容变了就重新盖章
+
+# 打 release 包（必须先准备签名，见下）
 flutter build apk --split-per-abi --release
 flutter build windows --release
 ```
+
+### 签名前置条件（不做会直接构建失败）
+
+`android/app/build.gradle.kts` 的 `release` 分支在**配置阶段**校验签名，所以
+**连 `flutter build apk --debug` 也会被拦**。缺签名时构建直接抛错退出：
+
+```
+缺少 android/key.properties：release 包必须使用正式签名。
+签名不一致会让已装正式版的设备丢失曲库目录授权。
+确实只是本地调试，请加 -PallowDebugSign=true
+```
+
+两种做法，按用途选：
+
+| 用途 | 做法 | 后果 |
+|---|---|---|
+| **正式发布** | 在 `android/` 下建 `key.properties`（已被 `.gitignore` 排除），填 `storeFile` / `storePassword` / `keyAlias` / `keyPassword` 四项 | 签名与历史版本一致，老用户可覆盖升级 |
+| **本地调试 / 测试包** | 构建命令加 `-PallowDebugSign=true` | 产出的是 **debug 签名**，与正式版签名不同：已装正式版的设备**装不上去**，必须先卸载（卸载会清掉已授权的曲库目录） |
+
+> 签名不是随便能换的：一换签名，已装正式版的用户必须卸载重装，曲库目录授权全部丢失。
+> 维护者请核对证书指纹后再发布，勿用 debug 签名出正式包。

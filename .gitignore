@@ -64,3 +64,9 @@ app.*.map.json
 # 交接文档（含本机路径，永不入库）
 /START-HERE.md
 /HANDOFF.md
+
+# tools/ 下诊断脚本的默认输出（在本机跑一遍就会生成，属临时产物）
+library-round.jsonl
+library-round-covers.json
+source-probe.jsonl
+*.jsonl

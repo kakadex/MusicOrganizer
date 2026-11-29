@@ -101,10 +101,16 @@ Map<String, String>? headersFor(String url) {
 }
 
 Future<void> main(List<String> args) async {
-  final String dir = _arg(args, '--dir') ?? r'C:/Android/test/MP3X2026';
+  // --dir 必填，理由同 library_round.dart：原来默认写死的开发机路径已不存在。
+  final String? dirArg = _arg(args, '--dir');
+  if (dirArg == null || dirArg.isEmpty) {
+    stderr.writeln('缺少 --dir。用法：dart run tools/source_probe.dart --dir <曲库目录> [--limit N] [--out 文件]');
+    exitCode = 2;
+    return;
+  }
+  final String dir = dirArg;
   final int limit = int.tryParse(_arg(args, '--limit') ?? '') ?? 0;
-  final String out =
-      _arg(args, '--out') ?? r'C:/DSHX/out/source-probe.jsonl';
+  final String out = _arg(args, '--out') ?? 'source-probe.jsonl';
   final int timeoutMs = int.tryParse(_arg(args, '--timeout') ?? '') ?? 6000;
 
   final Directory root = Directory(dir);
