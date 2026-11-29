@@ -37,6 +37,20 @@ void main() {
 
     expect(find.byType(Scaffold), findsWidgets);
     expect(find.text('设置'), findsOneWidget);
+
+    // 2026-11-29：设置页按用途分组后，「整理与写入」这组被排到了首屏之外。
+    // ListView 是懒构建的，视口外的卡片根本不会被 build，`find.text` 自然
+    // 找不到——这不是缺陷，是分组改变了顺序。所以先滚到它再断言。
+    //
+    // 这条测试的本意是「独立路由挂载时悬停不崩（Material.of 拿到 null）」，
+    // 探针用哪个卡片不重要，重要的是它真的被渲染出来并接受 hover。
+    await tester.scrollUntilVisible(
+      find.text('清理与查重'),
+      220,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+
     expect(find.text('清理与查重'), findsOneWidget);
 
     await _hover(tester, '清理与查重');

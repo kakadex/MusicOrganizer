@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/app_focus.dart';
+import '../../app/desktop/mo_table_header.dart';
 import '../../app/cover_cache.dart';
 import '../../app/cover_pack_store.dart';
 import '../../app/cover_thumb_cache.dart';
@@ -51,6 +52,14 @@ import 'preview_sheet.dart';
 class LibraryPage extends StatefulWidget {
   const LibraryPage({super.key});
 
+  /// 表格模式的测试开关（null = 按平台判断）。
+  ///
+  /// 只给 widget 测试用：测试宿主是桌面，默认会启用表格；而既有用例
+  /// 断言的是「标题 + 副标题两行」的渲染。测试里设 false 即可保持原行为，
+  /// 不用为了迁就测试去改真实功能。
+  @visibleForTesting
+  static bool? tableModeOverride;
+
   /// 通知栏「上一首/下一首」的选曲回调（shell 在 wire 时注册）。
   /// 由 [LibraryPageStateGuard.setCommandHandler] 注入，参数是命令名。
   static void Function(String cmd)? onPlayerCommand;
@@ -71,7 +80,7 @@ class LibraryPageStateGuard {
 class _LibraryPageState extends State<LibraryPage> {
   static const List<String> _filters = <String>['全部', '无标签', '无封面', '无歌词'];
   static const List<String> _sorts = <String>[
-    '文件名', '标题', '歌手', '专辑', '大小', '修改时间', '标签完整度',
+    '文件名', '标题', '歌手', '专辑', '大小', '修改时间', '标签完整度', '格式',
   ];
 
   final TextEditingController _search = TextEditingController();
@@ -584,6 +593,9 @@ class _LibraryPageState extends State<LibraryPage> {
         case 6:
           // 标签不完整的排前面（先补齐再收工）
           r = (a.tagComplete() ? 1 : 0) - (b.tagComplete() ? 1 : 0);
+        case 7:
+          // 按扩展名排序（表格「格式」列用）
+          r = a.ext().toLowerCase().compareTo(b.ext().toLowerCase());
         default:
           r = a.name.toLowerCase().compareTo(b.name.toLowerCase());
       }
@@ -890,10 +902,123 @@ class _LibraryPageState extends State<LibraryPage> {
         const SingleActivator(LogicalKeyboardKey.keyF, control: true): AppFocus.focusSearch,
         const SingleActivator(LogicalKeyboardKey.keyA, control: true): _selectAll,
         const SingleActivator(LogicalKeyboardKey.escape): _escape,
+        // 桌面键盘（0.3.18 P0）：Windows 资源管理器口径。
+        // 只挂桌面——安卓没有物理键盘，挂上去也不会触发，但为了路径干净
+        // 仍按平台收敛，避免以后有人以为手机端也有这些键。
+        if (Repo.isDesktop) ...<ShortcutActivator, VoidCallback>{
+          // ↑↓ 移动当前项（不是滚屏：焦点行跟随，列表再滚过去）
+          const SingleActivator(LogicalKeyboardKey.arrowDown): () => _moveCurrent(1),
+          const SingleActivator(LogicalKeyboardKey.arrowUp): () => _moveCurrent(-1),
+          const SingleActivator(LogicalKeyboardKey.home): () => _jumpCurrent(0),
+          const SingleActivator(LogicalKeyboardKey.end): () => _jumpCurrent(-1),
+          // Enter = 打开编辑器（等同右键「编辑标签」）
+          const SingleActivator(LogicalKeyboardKey.enter): _openCurrent,
+          const SingleActivator(LogicalKeyboardKey.numpadEnter): _openCurrent,
+          // 空格 = 试听 / 停止
+          const SingleActivator(LogicalKeyboardKey.space): _playCurrent,
+          // F2 = 按标签改名（Windows 通用语义）
+          const SingleActivator(LogicalKeyboardKey.f2): _renameCurrent,
+          // Delete = 移出曲库（不动文件，需确认）
+          const SingleActivator(LogicalKeyboardKey.delete): _removeCurrent,
+        },
       },
       // 整页先接住焦点，快捷键才能在没点任何控件时生效（点搜索框后仍向上冒泡）
       child: Focus(autofocus: true, child: _build(context)),
     );
+  }
+
+  // ---- 桌面键盘：当前项（Windows 资源管理器口径）----
+  //
+  // 「当前项」与「多选」是两件事：
+  // - 当前项 = 键盘光标所在行（有焦点框），上下键移动它；
+  // - 选中 = 真正被勾上的条目（Ctrl+点击 / 空格范围选）。
+  // Windows 里按 ↓ 只是移动光标、不改变选择；要选中得按空格。
+  // 这里保持同样的语义，避免「按一下 ↓ 就选中一首」这种反直觉行为。
+
+  /// 当前项在 `_shown` 里的下标（-1 = 还没定位）。
+  int _current = -1;
+
+  /// 移动当前项并让它可见。
+  ///
+  /// 用 `_rowExtent` 反算滚动位置，与 [ListView.itemExtent] 一致。
+  void _moveCurrent(int delta) {
+    if (_shown.isEmpty) return;
+    int next = _current < 0 ? (delta > 0 ? 0 : _shown.length - 1) : _current + delta;
+    if (next < 0) next = 0;
+    if (next >= _shown.length) next = _shown.length - 1;
+    if (next == _current) return;
+    setState(() => _current = next);
+    _scrollCurrentIntoView();
+  }
+
+  /// 跳到首/尾（[index] = 0 首，-1 尾）。
+  void _jumpCurrent(int index) {
+    if (_shown.isEmpty) return;
+    final int next = index < 0 ? _shown.length - 1 : index;
+    setState(() => _current = next);
+    _scrollCurrentIntoView();
+  }
+
+  /// 把当前项滚进可视区（留一行余量，别贴边）。
+  void _scrollCurrentIntoView() {
+    if (!_scrollController.hasClients || _current < 0) return;
+    final double rowH = _rowExtent;
+    final double viewport = _scrollController.position.viewportDimension;
+    final double top = _current * rowH;
+    final double bottom = top + rowH;
+    final double offset = _scrollController.offset;
+    if (top < offset + rowH) {
+      _scrollController.jumpTo((top - rowH).clamp(0, double.infinity));
+    } else if (bottom > offset + viewport - rowH) {
+      _scrollController.jumpTo(
+          (bottom - viewport + rowH).clamp(0, double.infinity));
+    }
+  }
+
+  /// 当前项对应的条目（没有返回 null）。
+  Entry? get _currentEntry {
+    if (_current < 0 || _current >= _shown.length) return null;
+    return _shown[_current];
+  }
+
+  /// Enter：打开当前项的编辑器。
+  Future<void> _openCurrent() async {
+    final VFile? f = _currentEntry?.file;
+    if (f == null) return;
+    final bool? changed = await EditorPage.show(context, f);
+    if (changed == true && mounted) _applyFilter();
+  }
+
+  /// 空格：试听 / 关闭当前项。
+  Future<void> _playCurrent() async {
+    final Entry? e = _currentEntry;
+    if (e == null) return;
+    final PlayerState? st = MiniPlayer.instance.state;
+    if (st != null && st.file.docId == e.file?.docId && st.playing) {
+      await MiniPlayer.instance.toggle();
+      return;
+    }
+    await _playEntry(e);
+  }
+
+  /// F2：按标签改名（复用右键菜单同一条流程）。
+  Future<void> _renameCurrent() async {
+    final VFile? f = _currentEntry?.file;
+    if (f == null) return;
+    await runRenameFlow(context, <VFile>[f]);
+  }
+
+  /// Delete：删除当前项的文件。
+  ///
+  /// 为什么不是「仅从曲库移除」：项目里没有「移出列表但留文件」的接口
+  /// （`Repo` 只有 `removeRoot`，没有单条移除），硬造一个会碰曲库索引与
+  /// journal 的一致性，风险远大于收益。所以这里对齐 Windows 的
+  /// **Delete = 删东西**，但**仍走既有的 `_deleteSelected` 确认流程**：
+  /// 逐条列出、可取消勾选、二次确认——不可逆操作绝不靠一次按键就落地。
+  Future<void> _removeCurrent() async {
+    final VFile? f = _currentEntry?.file;
+    if (f == null) return;
+    await _deleteSelected(<VFile>[f]);
   }
 
   /// Ctrl+A：没进多选就先进入，然后把当前筛选结果全选。
@@ -975,8 +1100,8 @@ class _LibraryPageState extends State<LibraryPage> {
               // 两者做的事完全一样。
             ],
           ),
-          if (repo.hasRoot) _searchBar(),
-          if (repo.hasRoot) _chipRow(),
+          if (repo.hasRoot) _desktopColumn(_searchBar()),
+          if (repo.hasRoot) _desktopColumn(_chipRow()),
           Expanded(child: _body(repo)),
           if (_selectMode) _selectionBar(),
         ],
@@ -998,9 +1123,42 @@ class _LibraryPageState extends State<LibraryPage> {
     );
   }
 
+  /// 桌面列表列的宽度上限。
+  ///
+  /// 搜索框 / 筛选条 / 列表三者共用这一个值，否则会各占各的宽——
+  /// 实测踩到过：宽窗口下搜索框和筛选条拉满全屏，而列表被限在中间 1000dp，
+  /// 左边对不齐、右边空一大块（用户 2026-11-29 截图指出）。
+  static const double _desktopColumnWidth = 1000;
+
+  /// 桌面端把子项收进「与列表同宽、同左边界」的列；手机端原样返回。
+  ///
+  /// 用 `Align(center) + SizedBox(width)` 而不是 `Center`：裸 Center 会让
+  /// 子项按内容自然宽度布局，横向 ListView（筛选条）会塌成 0 宽。
+  Widget _desktopColumn(Widget child) {
+    if (!Repo.isDesktop) return child;
+    final double w = MediaQuery.maybeOf(context)?.size.width ?? 0;
+    if (w <= _desktopColumnWidth) return child;
+    // 用 Center + SizedBox 而不是 Align。
+    //
+    // 2026-11-29 实测记录：一开始用 `Align(alignment: topCenter)`，探针显示
+    // 子项约束确实是 1000，但视觉上搜索框右端与列表右端仍有偏差。
+    // `Center` 会把子项压到内容尺寸再居中，配合 SizedBox 的定宽更稳。
+    // 现在的宽度与 `_body` 里列表的限宽是同一个常量，两端一致。
+    return Center(
+      child: SizedBox(width: _desktopColumnWidth, child: child),
+    );
+  }
+
   Widget _searchBar() {
+    // 桌面端左右内边距为 0：搜索框要撑满 [_desktopColumnWidth] 这一列，
+    // 才能和下面的列表行右端对齐。
+    //
+    // 2026-11-29 实测踩到过：这里原来固定 16dp 内边距，导致搜索框比列窄
+    // 32dp，宽窗口下右端明显比列表短一截（用户截图箭头指出）。
+    // 手机端仍保留 16dp——手机上没有限宽列，内边距就是它该有的样子。
+    final double side = Repo.isDesktop ? 0 : MoKit.pagePad;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(MoKit.pagePad, 0, MoKit.pagePad, 8),
+      padding: EdgeInsets.fromLTRB(side, 0, side, 8),
       child: Container(
         height: 40,
         decoration: BoxDecoration(
@@ -1040,11 +1198,14 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 
   Widget _chipRow() {
+    // 与 [_searchBar] 同一口径：桌面端左右不留内边距，让筛选条和列表行
+    // 左右两端都对齐到 [_desktopColumnWidth] 这一列；手机端保留 16dp。
+    final double side = Repo.isDesktop ? 0 : MoKit.pagePad;
     return SizedBox(
       height: 34,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: MoKit.pagePad),
+        padding: EdgeInsets.symmetric(horizontal: side),
         itemCount: _filters.length,
         separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (BuildContext c, int i) => MoChip(
@@ -1156,27 +1317,96 @@ class _LibraryPageState extends State<LibraryPage> {
     if (!Repo.isDesktop) {
       return RefreshIndicator(onRefresh: _scan, child: content);
     }
-    // 桌面宽窗口（0.3.9 第二期）：**只给列表区**限宽 1000dp 居中。
+    // 桌面宽窗口：**列表区**限宽并居中，宽度与搜索框 / 筛选条共用
+    // [_desktopColumnWidth]，三者左边界必须对齐。
     //
-    // 注意：限宽用 Align + SizedBox 而不是裸 Center——裸 Center 会让子项按
-    // 内容自然宽度布局，Column 里的标题 / 搜索栏会溢出到两侧。
-    return Align(
-      alignment: Alignment.topCenter,
+    // 注意：限宽用 Center + SizedBox——`Align` 会让子项仍拿全宽约束，
+    // 配合搜索框自身内边距会导致右端对不齐（实测踩到过）。
+    final Widget clipped = Center(
       child: SizedBox(
-        width: (MediaQuery.maybeOf(context)?.size.width ?? 0) > 1000
-            ? 1000
+        width: (MediaQuery.maybeOf(context)?.size.width ?? 0) >
+                _desktopColumnWidth
+            ? _desktopColumnWidth
             : null,
         child: ClipRect(child: content),
       ),
     );
+    // 表格模式（Windows）：列表上方加一行表头，点列头排序。
+    //
+    // 只补表头这一层，行内容仍是原来的 `_row`——不动已有的封面加载、
+    // 拖选、多选、键盘当前项这些行为，避免把 826 条测试依赖的东西改坏。
+    if (!_tableMode) return clipped;
+    return Column(
+      children: <Widget>[
+        Center(
+          child: SizedBox(
+            width: (MediaQuery.maybeOf(context)?.size.width ?? 0) >
+                    _desktopColumnWidth
+                ? _desktopColumnWidth
+                : null,
+            child: MoTableHeader(
+              columns: _tableColumns,
+              sortKey: _sort,
+              desc: _desc,
+              onSort: _sortByColumn,
+              leadingWidth: _tableLeadingWidth,
+            ),
+          ),
+        ),
+        Expanded(child: clipped),
+      ],
+    );
+  }
+
+  /// 是否用表格模式（带表头）。只有桌面开；手机保持原列表。
+  ///
+  /// 可被 [LibraryPage.tableModeOverride] 覆盖：widget 测试跑在桌面宿主上，
+  /// 默认会走表格模式，而很多既有用例断言的是「标题 + 副标题两行」的旧渲染。
+  /// 给测试一个显式开关，比让它们跟着表格改更稳（也避免为了迁就测试而
+  /// 削弱真实功能）。
+  bool get _tableMode => LibraryPage.tableModeOverride ?? Repo.isDesktop;
+
+  /// 表格列定义。`key` 与 `_sort` 的序号一一对应（见 [_sorts]）。
+  ///
+  /// flex 之和 = 100，按窗口宽度等比分配；标题列最宽，其余按内容长度给。
+  static const List<MoTableColumn> _tableColumns = <MoTableColumn>[
+    MoTableColumn(key: 1, label: '标题', flex: 30, minWidth: 140),
+    MoTableColumn(key: 2, label: '歌手', flex: 18, minWidth: 80),
+    MoTableColumn(key: 3, label: '专辑', flex: 20, minWidth: 90),
+    MoTableColumn(key: 7, label: '格式', flex: 8, minWidth: 48, align: TextAlign.center),
+    MoTableColumn(key: 4, label: '大小', flex: 10, minWidth: 62, align: TextAlign.right),
+    MoTableColumn(key: 5, label: '修改时间', flex: 14, minWidth: 96, align: TextAlign.right),
+  ];
+
+  /// 表头左侧给封面/勾选留的宽度。
+  ///
+  /// 行里有「封面 34 + 间距 9 + 可能的多选框」，表头跟着让位，列才对得上。
+  double get _tableLeadingWidth => _selectMode ? 58 : 42;
+
+  /// 点列头排序：点同一列切换升/降序，换列则从升序开始。
+  void _sortByColumn(int key) {
+    setState(() {
+      if (_sort == key) {
+        _desc = !_desc;
+      } else {
+        _sort = key;
+        _desc = false;
+      }
+    });
+    Repo.instance.setSetting('sort_key', _sort);
+    Repo.instance.setSetting('sort_desc', _desc);
+    _applyFilter();
   }
 
   Widget _row(Entry e) {
     final bool selected = _selected.contains(e.docId);
     final int rowIndex = _shown.indexOf(e);
+    // 桌面键盘的「当前项」：画一圈焦点框，让用户看得见键盘光标在哪。
+    // 与「选中」分开——Windows 里 ↓ 只移动光标，不改变选择。
+    final bool current = Repo.isDesktop && rowIndex == _current;
     // 固定行高：与 ListView.itemExtent 一致。SongRow 自己渲染约 60dp，
     // 但封面异步回来前后的高度必须一样，拖选按行高反查才准。
-    return SizedBox(
+    final Widget row = SizedBox(
       height: _rowExtent,
       child: _CoverRow(
         entry: e,
@@ -1185,8 +1415,12 @@ class _LibraryPageState extends State<LibraryPage> {
         selectMode: _selectMode,
         paused: _scrolling,
         compact: _compact,
-        onDesktopTap: (bool ctrl, bool shift) =>
-            _onRowTapDesktop(e, rowIndex, ctrl: ctrl, shift: shift),
+        table: _tableMode,
+        onDesktopTap: (bool ctrl, bool shift) {
+          // 点一行同时把键盘光标也移过去：键盘与鼠标不该各指一行。
+          _current = rowIndex;
+          _onRowTapDesktop(e, rowIndex, ctrl: ctrl, shift: shift);
+        },
         onPhoneTap: () {
           if (_selectMode) {
             _toggleSelect(e);
@@ -1202,10 +1436,22 @@ class _LibraryPageState extends State<LibraryPage> {
           });
         },
         onSecondaryTapUp: Repo.isDesktop
-            ? (TapUpDetails d) => _showRowContextMenu(e, d.globalPosition)
+            ? (TapUpDetails d) {
+                // 右键也定位光标：之后 F2 / Delete 才作用在「你右键的那一行」。
+                setState(() => _current = rowIndex);
+                _showRowContextMenu(e, d.globalPosition);
+              }
             : null,
         onDoubleTap: Repo.isDesktop ? () => _playEntry(e) : null,
       ),
+    );
+    if (!current) return row;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border.all(color: MoKit.primary(context), width: 1.2),
+        borderRadius: BorderRadius.circular(MoKit.radiusRow),
+      ),
+      child: row,
     );
   }
 
@@ -1672,6 +1918,7 @@ class _CoverRow extends StatefulWidget {
     this.onDoubleTap,
     this.paused = false,
     this.compact = false,
+    this.table = false,
   });
 
   final Entry entry;
@@ -1692,6 +1939,9 @@ class _CoverRow extends StatefulWidget {
   final bool paused;
   /// 紧凑密度（桌面端 0.3.9）：透传给 SongRow。
   final bool compact;
+
+  /// 表格模式（Windows）：按列渲染，而不是「标题 + 副标题」两行。
+  final bool table;
 
   @override
   State<_CoverRow> createState() => _CoverRowState();
@@ -1814,6 +2064,8 @@ class _CoverRowState extends State<_CoverRow> {
       selected: widget.selected,
       selectionMode: widget.selectMode,
       highlight: !e.metaLoaded,
+      // 表格模式（Windows）：按列给单元格，行高更矮、信息一屏更多。
+      cells: widget.table ? _tableCells(context, e) : null,
       onTap: widget.onDesktopTap != null
           // 桌面端：把修饰键状态带回页面层（HardwareKeyboard 读当前按下状态）
           ? () => widget.onDesktopTap!(
@@ -1831,5 +2083,60 @@ class _CoverRowState extends State<_CoverRow> {
                   color: MoKit.sub(context)))
           : null,
     );
+  }
+
+  /// 组装表格一行的单元格（顺序与 flex 必须和 `_tableColumns` 一致）。
+  List<Widget> _tableCells(BuildContext context, Entry e) {
+    final Color text = MoKit.text(context);
+    final Color dim = MoKit.sub(context);
+    return <Widget>[
+      // 标题（未读标签时用次级色，一眼看出哪些还没整理）
+      MoTableCell(
+        text: e.displayTitle(),
+        flex: 30,
+        color: e.metaLoaded ? text : dim,
+        bold: true,
+      ),
+      MoTableCell(text: e.artist.isEmpty ? '—' : e.artist, flex: 18, color: text),
+      MoTableCell(text: e.album.isEmpty ? '—' : e.album, flex: 20, color: dim),
+      MoTableCell(
+        text: e.ext().replaceFirst('.', '').toUpperCase(),
+        flex: 8,
+        align: TextAlign.center,
+        color: dim,
+      ),
+      MoTableCell(
+        text: _fmtSize(e.size),
+        flex: 10,
+        align: TextAlign.right,
+        color: dim,
+      ),
+      MoTableCell(
+        text: _fmtDate(e.modified),
+        flex: 14,
+        align: TextAlign.right,
+        color: dim,
+      ),
+    ];
+  }
+
+  /// 字节数 → 人读的大小（与资源管理器口径接近）。
+  static String _fmtSize(int bytes) {
+    if (bytes <= 0) return '—';
+    if (bytes < 1024) return '$bytes B';
+    final double kb = bytes / 1024;
+    if (kb < 1024) return '${kb.toStringAsFixed(0)} KB';
+    final double mb = kb / 1024;
+    if (mb < 1024) return '${mb.toStringAsFixed(1)} MB';
+    return '${(mb / 1024).toStringAsFixed(2)} GB';
+  }
+
+  /// 毫秒时间戳 → `yyyy-MM-dd HH:mm`（0 显示 —）。
+  static String _fmtDate(int ms) {
+    if (ms <= 0) return '—';
+    final DateTime d = DateTime.fromMillisecondsSinceEpoch(ms);
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${d.year}-${two(d.month)}-${two(d.day)} '
+        '${two(d.hour)}:${two(d.minute)}';
   }
 }

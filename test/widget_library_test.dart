@@ -94,6 +94,12 @@ void main() {
   }
 
   Future<void> pumpPage(WidgetTester tester) async {
+    // 2026-11-29：曲库页新增了「表格模式」（Windows 带表头的列表）。
+    // 测试宿主是桌面，默认会启用它，而本文件里的用例断言的是
+    // 「标题 + 副标题两行」的旧渲染与旧排序菜单。这里显式关掉，
+    // 让这些用例继续测它们本来要测的行为；表格模式另有专门用例覆盖。
+    LibraryPage.tableModeOverride = false;
+    addTearDown(() => LibraryPage.tableModeOverride = null);
     await tester.pumpWidget(MaterialApp(
       theme: MoTheme.build(MoPalette.light, dark: false),
       home: const Scaffold(body: LibraryPage()),

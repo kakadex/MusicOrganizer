@@ -504,7 +504,14 @@ class SongRow extends StatelessWidget {
     this.onSecondaryTapUp,
     this.onDoubleTap,
     this.compact = false,
+    this.cells,
   });
+
+  /// 表格模式的列内容（Windows 专用）。
+  ///
+  /// 传了就按「封面 + 一串单元格」渲染，**不传就是原来的两行文字**。
+  /// 这样手机端（不传）的渲染路径一个字都没变，只是多了一个分支。
+  final List<Widget>? cells;
 
   final String title;
   final String subtitle;
@@ -567,36 +574,43 @@ class SongRow extends StatelessWidget {
               ),
             CoverBox(bytes: cover, size: coverBase * ts),
             SizedBox(width: gapBase * ts),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  highlightText(
-                    title,
-                    terms,
-                    TextStyle(
-                      // 桌面紧凑模式不再缩字号（0.3.9 用户反馈「字太小」）：
-                      // 密度靠行高和内边距赚，字保持原大小；要更大用设置里的
-                      // 「字体大小」全局放大。
-                      fontSize: MoKit.fsTitle,
-                      fontWeight: FontWeight.w500,
-                      color: highlight ? MoKit.sub(context) : MoKit.text(context),
+            // 表格模式：把「标题 + 副标题」那两行换成一行列单元格。
+            //
+            // `cells` 由列表页按 [_tableColumns] 的 flex 组装好传进来，
+            // 这里只负责摆位置；手机端不传，走下面的老分支，渲染完全不变。
+            if (cells != null)
+              ...cells!
+            else
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    highlightText(
+                      title,
+                      terms,
+                      TextStyle(
+                        // 桌面紧凑模式不再缩字号（0.3.9 用户反馈「字太小」）：
+                        // 密度靠行高和内边距赚，字保持原大小；要更大用设置里的
+                        // 「字体大小」全局放大。
+                        fontSize: MoKit.fsTitle,
+                        fontWeight: FontWeight.w500,
+                        color: highlight ? MoKit.sub(context) : MoKit.text(context),
+                      ),
+                      highlightColor: MoKit.primary(context),
                     ),
-                    highlightColor: MoKit.primary(context),
-                  ),
-                  SizedBox(height: compact ? 1 : 2),
-                  highlightText(
-                    subtitle,
-                    terms,
-                    TextStyle(
-                        fontSize: MoKit.fsCaption,
-                        color: MoKit.sub(context)),
-                    highlightColor: MoKit.primary(context),
-                  ),
-                ],
+                    SizedBox(height: compact ? 1 : 2),
+                    highlightText(
+                      subtitle,
+                      terms,
+                      TextStyle(
+                          fontSize: MoKit.fsCaption,
+                          color: MoKit.sub(context)),
+                      highlightColor: MoKit.primary(context),
+                    ),
+                  ],
+                ),
               ),
-            ),
             ?trailing,
           ],
         ),

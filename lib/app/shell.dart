@@ -4,7 +4,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'repo.dart';
+import 'repo_changes.dart';
+import 'theme/theme_controller.dart';
 import 'ui_kit.dart';
+import 'app_focus.dart';
+import 'desktop/desktop_chrome.dart';
+import 'desktop/desktop_menu_bar.dart';
+import '../core/version.dart';
+import '../feature/history/history_page.dart';
+import '../feature/organize/organize_page.dart';
+import '../feature/settings/about_page.dart';
 import '../core/tx/journal.dart';
 import '../platform/drop_channel.dart';
 import '../platform/external_open.dart';
@@ -184,7 +193,7 @@ class _MoShellState extends State<MoShell> {
   }
 
   Widget _scaffold() {
-    return Scaffold(
+    final Widget body = Scaffold(
       body: SafeArea(
         bottom: false,
         child: Column(
@@ -208,5 +217,178 @@ class _MoShellState extends State<MoShell> {
         ),
       ),
     );
+    // 桌面（Windows）：套一层菜单栏 + 工具栏 + 状态栏。
+    //
+    // **安卓不经过这里**：useDesktopChrome 为 false 时 DesktopMenuBar 内部
+    // 直接 return child，一个键都不拦、一个像素都不加，渲染路径与改造前一致。
+    if (!useDesktopChrome) return body;
+    return _withDesktopChrome(body);
+  }
+
+  /// 桌面外壳：菜单栏（顶部）+ 工具栏 + 页面 + 状态栏（底部）。
+  ///
+  /// 菜单项全部复用手上已有的动作（`_pickRoot` / `_rescan` / `_openSettings`
+  /// / `_undoLast`），不新开分支——桌面与手机点同一件事走同一套代码。
+  ///
+  /// 订阅 `RepoDomain.root`：启动时 `_boot()` 只等 `init`，授权恢复在后台
+  /// （`_restore()`）跑完才有 `hasRoot`。不订阅的话外壳永远停在首帧的
+  /// 「还没有选择曲库目录」，而列表已经刷出 549 首——实测踩到过。
+  Widget _withDesktopChrome(Widget body) {
+    return ListenableBuilder(
+      listenable: Repo.instance.changes.of(<RepoDomain>[RepoDomain.root]),
+      builder: (BuildContext context, Widget? _) => _desktopChrome(body),
+    );
+  }
+
+  Widget _desktopChrome(Widget body) {
+    final Repo repo = Repo.instance;
+    return DesktopMenuBar(
+      items: <DesktopMenu>[
+        DesktopMenu(
+          title: '文件(F)',
+          mnemonic: 'F',
+          items: <DesktopMenuEntry>[
+            DesktopMenuEntry.item(
+              label: '选择曲库目录...',
+              shortcut: 'Ctrl+O',
+              onPressed: _pickRoot,
+            ),
+            DesktopMenuEntry.item(
+              label: '重新扫描',
+              shortcut: 'F5',
+              onPressed: _rescan,
+              enabled: repo.hasRoot,
+            ),
+            const DesktopMenuEntry.separator(),
+            DesktopMenuEntry.item(
+              label: '退出',
+              shortcut: 'Alt+F4',
+              onPressed: () => SystemNavigator.pop(),
+            ),
+          ],
+        ),
+        DesktopMenu(
+          title: '编辑(E)',
+          mnemonic: 'E',
+          items: <DesktopMenuEntry>[
+            DesktopMenuEntry.item(
+              label: '撤销上一批写入',
+              shortcut: 'Ctrl+Z',
+              onPressed: _undoLast,
+            ),
+            // 2026-11-29 用户要求：「撤销历史」归到「编辑」下。
+            // 语义上也对——撤销与历史是一伙的，都属「改坏了怎么退回」。
+            DesktopMenuEntry.item(
+              label: '撤销历史...',
+              onPressed: () => _pushPage(const HistoryPage()),
+            ),
+            const DesktopMenuEntry.separator(),
+            DesktopMenuEntry.item(
+              label: '查找',
+              shortcut: 'Ctrl+F',
+              onPressed: AppFocus.focusSearch,
+            ),
+          ],
+        ),
+        DesktopMenu(
+          title: '视图(V)',
+          mnemonic: 'V',
+          items: <DesktopMenuEntry>[
+            // 2026-11-29 用户要求：主题切换加到「视图」里。
+            // 三项与设置页「外观」卡片同一套语义（跟随系统 / 浅色 / 深色），
+            // 落盘也走同一个 key（theme_mode），两边永远同步。
+            //
+            // 注意：「设置...」这一项已按用户要求删除——右上角齿轮已经能打开
+            // 设置，菜单里再来一条是重复入口。视图菜单只留「改变看法」的事。
+            DesktopMenuEntry.item(
+              label: '外观：跟随系统',
+              onPressed: () => _setThemeMode(ThemeMode.system),
+            ),
+            DesktopMenuEntry.item(
+              label: '外观：浅色',
+              onPressed: () => _setThemeMode(ThemeMode.light),
+            ),
+            DesktopMenuEntry.item(
+              label: '外观：深色',
+              onPressed: () => _setThemeMode(ThemeMode.dark),
+            ),
+          ],
+        ),
+        DesktopMenu(
+          title: '工具(T)',
+          mnemonic: 'T',
+          items: <DesktopMenuEntry>[
+            DesktopMenuEntry.item(
+              label: '扫描与整理...',
+              onPressed: () => _pushPage(const OrganizePage(
+                  section: OrganizeSection.organize, embedded: true)),
+              enabled: repo.hasRoot,
+            ),
+            DesktopMenuEntry.item(
+              label: '清理与查重...',
+              onPressed: () => _pushPage(const OrganizePage(
+                  section: OrganizeSection.cleanup, embedded: true)),
+              enabled: repo.hasRoot,
+            ),
+          ],
+        ),
+        DesktopMenu(
+          title: '帮助(H)',
+          mnemonic: 'H',
+          items: <DesktopMenuEntry>[
+            DesktopMenuEntry.item(
+              label: '检查更新...',
+              onPressed: () => UpdateSheet.show(context),
+            ),
+            DesktopMenuEntry.item(
+              label: '关于...',
+              onPressed: () => _pushPage(const AboutPage()),
+            ),
+          ],
+        ),
+      ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          // 2026-11-29 用户要求：删掉工具栏那一行。
+          // 理由：它和菜单栏重复——「选择目录 / 重新扫描 / 设置 / 整理 /
+          // 清理查重」这 5 个动作在「文件」「视图」「工具」菜单里都已有同名项，
+          // 一屏里出现两遍纯属占地方。功能一个没少，全在菜单里。
+          Expanded(child: body),
+          DesktopStatusBar(
+            left: repo.hasRoot
+                ? '曲库：${repo.root?.rootDocId ?? ''}'
+                : '还没有选择曲库目录',
+            right: '版本 $kAppVersionFull',
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 桌面菜单跳页（与页面内 `Navigator.push` 同一套）。
+  void _pushPage(Widget page) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (BuildContext _) => page),
+    );
+  }
+
+  /// 切换外观模式（桌面「视图」菜单用）。
+  ///
+  /// 与设置页「外观」卡片走**同一条路**：`controller.setMode` 改内存，
+  /// `setSetting('theme_mode', ...)` 落盘。这样菜单里改完，设置页里也是
+  /// 选中状态；重启后照样生效。不另开一套存储，避免两处各存一份对不上。
+  Future<void> _setThemeMode(ThemeMode mode) async {
+    final ThemeController? controller = Repo.instance.themeController;
+    if (controller == null) return;
+    controller.setMode(mode);
+    await Repo.instance.setSetting('theme_mode', mode.name);
+    if (!mounted) return;
+    const Map<ThemeMode, String> names = <ThemeMode, String>{
+      ThemeMode.system: '跟随系统',
+      ThemeMode.light: '浅色',
+      ThemeMode.dark: '深色',
+    };
+    moSnack(context, '外观已切换：${names[mode] ?? mode.name}');
   }
 }

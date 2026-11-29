@@ -109,20 +109,67 @@ class _SettingsPageState extends State<SettingsPage> {
         Expanded(
           child: ListView(
             padding: const EdgeInsets.only(bottom: 16),
+            // 2026-11-29 用户要求：把设置项按用途归类（方案 A，共 4 组）。
+            //
+            // 分组标准是「操作对象」而不是「功能名字」：
+            //   曲库与文件 → 操作对象是**文件和文件夹**（选目录、筛文件、改名移动删）
+            //   标签与联网 → 操作对象是**标签元数据**，且都要联网（抓数据 → 写进标签）
+            //   外观       → 只改界面长相，不影响任何功能行为
+            //   数据与系统 → 「改坏了怎么救」+「跟操作系统怎么对接」
+            //
+            // 两处关键挪动（旧分组不合理的地方）：
+            // 1. 「网络与并发」原来在「曲库与扫描」里——它管的是联网速度，
+            //    跟扫描毫无关系；真正用到它的是标签/封面/歌词这三个联网流程，
+            //    所以归到「标签与联网」。
+            // 2. 「整理」原来在「整理与写入」里——它动的是**文件**（改名、移动、
+            //    清理、查重），不是标签；归到「曲库与文件」才对得上。
             children: <Widget>[
-              _dirCard(),
-              _organizeCard(),
-              _matchCard(),
-              _scanCard(),
-              _netCard(),
-              _themeCard(),
-              if (WindowsFileAssoc.supported) _fileAssocCard(),
-              _maintainCard(),
-              _backupCard(),
-              _aboutCard(),
+              _group('曲库与文件', <Widget>[
+                _dirCard(),
+                _scanCard(),
+                _organizeCard(),
+              ]),
+              _group('标签与联网', <Widget>[
+                _matchCard(),
+                _netCard(),
+              ]),
+              _group('外观', <Widget>[
+                _themeCard(),
+              ]),
+              _group('数据与系统', <Widget>[
+                _maintainCard(),
+                _backupCard(),
+                if (WindowsFileAssoc.supported) _fileAssocCard(),
+                _aboutCard(),
+              ]),
             ],
           ),
         ),
+      ],
+    );
+  }
+
+  /// 设置分组：一行标题 + 该组内的卡片。
+  ///
+  /// 分组标题用小字 + 主色，卡片本身样式不变——这样既有层次，
+  /// 又不用改动 [SectionCard] 的既有视觉（手机端也一并受益）。
+  Widget _group(String title, List<Widget> cards) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(MoKit.pagePad + 2, 14, MoKit.pagePad, 6),
+          child: Text(
+            title,
+            style: TextStyle(
+              fontSize: MoKit.fsCaption,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.4,
+              color: MoKit.primary(context),
+            ),
+          ),
+        ),
+        ...cards,
       ],
     );
   }

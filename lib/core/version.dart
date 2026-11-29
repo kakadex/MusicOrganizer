@@ -6,10 +6,10 @@
 library;
 
 /// 完整版本串：`X.Y.Z-ABC123`（UI 顶栏 / 设置页展示）。
-const String kAppVersionFull = '0.3.17-RMFP6W';
+const String kAppVersionFull = '0.3.18-A0TRU4';
 
 /// 语义版本（与 VERSION 文件一致）。
-const String kAppVersion = '0.3.17';
+const String kAppVersion = '0.3.18';
 
 /// 构建号（= versionCode = pubspec build 号）。
-const int kAppBuild = 233;
+const int kAppBuild = 234;
