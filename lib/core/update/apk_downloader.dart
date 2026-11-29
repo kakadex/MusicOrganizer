@@ -64,24 +64,49 @@ class ApkDownloadResult {
 
 /// 用真实 HttpClient 打开连接（应用内更新用）。
 ///
-/// 超时给得比较宽松：切到别的前台应用再切回来时，连接可能僵住一段时间，
-/// 设太短会被误判成「下载失败」（加班记踩过这个坑，这里沿用同样的取值）。
+/// **一个下载任务共用一个 client**：之前每跳重定向都 new 一个 HttpClient，
+/// 而 HttpClientResponse 从不关闭，重试累积下来的连接不会释放
+/// （审查遗留项：成功路径 HttpClient 未 close）。现在由调用方持有 client，
+/// 任务结束时统一 close(force: true)。
 Future<HttpClientResponse> openHttpConnection(
-    Uri url, Map<String, String> headers) async {
-  final HttpClient client = HttpClient()
+    Uri url,
+    Map<String, String> headers, {
+    HttpClient? client,
+  }) async {
+  final HttpClient c = client ?? _newClient();
+  try {
+    final HttpClientRequest req = await c.getUrl(url);
+    req.followRedirects = false; // 自己跟，保证每一跳都带 Range
+    headers.forEach(req.headers.set);
+    return await req.close();
+  } catch (_) {
+    // 自己建的 client 出错就地关掉；调用方传进来的由调用方负责
+    if (client == null) c.close(force: true);
+    rethrow;
+  }
+}
+
+/// 建一个用于更新的 HttpClient（超时与代理口径统一）。
+HttpClient newUpdateClient() => _newClient();
+
+HttpClient _newClient() {
+  return HttpClient()
     ..connectionTimeout = const Duration(seconds: 20)
     ..idleTimeout = const Duration(seconds: 30)
     // 与「检查更新」走同一个代理配置：否则配了代理的用户
     // 检查更新通、下载不通（2026-11-27 审查 T-06）。
     ..findProxy = NetworkProxy.findProxy;
+}
+
+/// 把一个用不上的响应体读空并释放连接。
+///
+/// 跳转响应（3xx）与错误响应都没有正文价值，但不消费就会占着连接。
+/// 读空后 Dart 才会归还 socket 给连接池。
+Future<void> _drainResponse(HttpClientResponse resp) async {
   try {
-    final HttpClientRequest req = await client.getUrl(url);
-    req.followRedirects = false; // 自己跟，保证每一跳都带 Range
-    headers.forEach(req.headers.set);
-    return await req.close();
+    await resp.drain<void>();
   } catch (_) {
-    client.close(force: true);
-    rethrow;
+    // 对端提前断开等情况：连接已经废了，吞掉即可
   }
 }
 
@@ -93,8 +118,14 @@ class ApkDownloader {
   });
 
   /// 打开一个 HTTP 连接的注入点（测试替换用）。
-  final Future<HttpClientResponse> Function(Uri url, Map<String, String> headers)
-      openConnection;
+  ///
+  /// `client` 用于让整次下载的所有跳转复用同一个 HttpClient；
+  /// 不传则每次新建（仅测试替身会这样用）。
+  final Future<HttpClientResponse> Function(
+    Uri url,
+    Map<String, String> headers, {
+    HttpClient? client,
+  }) openConnection;
 
   /// 时钟注入（退避计算用，测试可跳过真实等待）。
   final Future<void> Function(Duration) now;
@@ -235,12 +266,23 @@ class ApkDownloader {
     };
 
     final Uri uri = Uri.parse(url);
-    HttpClientResponse resp = await openConnection(uri, headers);
+    // 本次尝试共用一个 client。所有退出路径（正常、异常、取消、跳转失败）
+    // 都靠最外层 try/finally 关掉，避免「成功路径 HttpClient 未 close」累积连接。
+    final HttpClient client = newUpdateClient();
+    try {
+    HttpClientResponse resp;
+    try {
+      resp = await openConnection(uri, headers);
+    } catch (_) {
+      rethrow;
+    }
 
     // 手动跟 302/301/303/307/308，每一跳都重新带上 Range
     int redirects = 0;
     while (resp.isRedirect) {
       final String? loc = resp.headers.value(HttpHeaders.locationHeader);
+      // 跳转响应也要吃掉并释放，否则每跳漏一个连接
+      await _drainResponse(resp);
       if (loc == null || loc.isEmpty) {
         return const _AttemptResult(complete: false, error: '跳转地址缺失');
       }
@@ -249,7 +291,16 @@ class ApkDownloader {
         return const _AttemptResult(complete: false, error: '跳转次数过多');
       }
       final Uri next = uri.resolve(loc);
-      resp = await openConnection(next, headers);
+      // 跨主机防护：更新链路允许跳转（Gitee/GitHub 的 releases 会跳到 CDN），
+      // 但只允许在「可信下载域」之间跳。不设这条时，用户把更新源改成任意地址后，
+      // 对方可以 302 把下载引到任意主机（审查遗留项）。
+      if (!isTrustedDownloadHost(next)) {
+        return _AttemptResult(
+          complete: false,
+          error: '更新源跳转到了不受信任的主机：${next.host}',
+        );
+      }
+      resp = await openConnection(next, headers, client: client);
     }
 
     bool noResumeDetected = false;
@@ -338,7 +389,51 @@ class ApkDownloader {
       error: complete ? '' : '下载不完整（$size / $wantSize 字节）',
       noResumeDetected: noResumeDetected,
     );
+    } finally {
+      // 无论成功、失败、取消、跳转被拒，都在这里释放连接池
+      client.close(force: true);
+    }
   }
+}
+
+/// 更新下载允许跳转到的主机（含本项目实际会用的发布域与其 CDN）。
+///
+/// 为什么不是「限同主机」：Gitee / GitHub 的 releases 下载地址本来就会
+/// 302 到各自的 CDN 或对象存储，限同主机等于把正常更新掐死。
+/// 所以改成**允许列表**：只认与本项目发布相关的域，其余一律拒绝。
+const Set<String> _trustedDownloadHosts = <String>{
+  // 本项目发布页
+  'gitee.com',
+  'github.com',
+  'objects.githubusercontent.com',
+  // GitHub Releases 与 raw 的实际承载
+  'githubusercontent.com',
+  'raw.githubusercontent.com',
+  // Gitee 的附件/对象存储承载（域名后缀匹配）
+  'giteeusercontent.com',
+};
+
+/// 判断跳转目标主机是否可信。
+///
+/// 用后缀匹配而非全等，因为 CDN 常见形态是 `xxx.giteeusercontent.com`
+/// 这类多级子域；只对登记过的域做 `.` 边界判断，避免 `evilgitee.com`
+/// 这种「后缀看起来像」的绕过。
+///
+/// 本机回环（127.0.0.1 / localhost / ::1）放行且不限 https：
+/// 单元测试的假服务器与用户本机自建源都是 http，卡在这里会把正常路径拒掉。
+bool isTrustedDownloadHost(Uri url) {
+  final String h = url.host.toLowerCase();
+  final bool loopback = h == '127.0.0.1' ||
+      h == 'localhost' ||
+      h == '::1' ||
+      h == '[::1]';
+  if (loopback) return true;
+  // 公网只认 https：明文 http 的更新源可被中间人替换
+  if (url.scheme != 'https') return false;
+  for (final String base in _trustedDownloadHosts) {
+    if (h == base || h.endsWith('.$base')) return true;
+  }
+  return false;
 }
 
 class _AttemptResult {

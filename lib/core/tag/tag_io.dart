@@ -18,20 +18,14 @@ import 'wma.dart';
 
 /// 标签读写调度（纯 Dart）。
 abstract final class TagIO {
-  /// 需要写入的字段名集合（不在 [Tags.keys] 里的一律丢弃）。
-  ///
-  /// comment 也照样收：以前这里把它跳过了，上层（单文件编辑 / 批量改标签）
-  /// 显式传进来的注释会被静默吃掉，用户改完发现没写进去。codec 侧本来就只在
-  /// 「values 里有这个键」时才动它，不传就不会清掉已有的注释，所以保留是安全的。
-  static Map<String, String> writableCopy(Map<String, String> values) {
-    final Map<String, String> out = <String, String>{};
-    for (final String k in Tags.keys) {
-      final String? v = values[k];
-      if (v == null) continue;
-      out[k] = v.trim();
-    }
-    return out;
-  }
+  // 注：这里曾有一个 writableCopy(values) 工具方法，用于「只保留 Tags.keys
+  // 里的字段并 trim」。它全仓零调用（静态搜索、字符串引用、公共导出都查过），
+  // 2026-11-29 删除以免误导后来者以为写入前要过一道过滤。
+  //
+  // 但它记录的教训要保留：**comment 字段必须照收**。以前某处跳过 comment，
+  // 上层（单文件编辑 / 批量改标签）显式传进来的注释被静默吃掉，用户改完发现
+  // 没写进去。codec 侧本来就只在「values 里有这个键」时才动它，不传不会清掉
+  // 已有注释，所以正常路径是安全的。
 
   /// MP4 家族的标签在 moov 里，而 moov 可能在文件**尾部**（录音/转码常见），
   /// 所以不能靠「头 N 字节够不够」来一刀切。
