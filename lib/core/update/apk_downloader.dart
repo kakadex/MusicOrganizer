@@ -401,26 +401,32 @@ class ApkDownloader {
 /// 为什么不是「限同主机」：Gitee / GitHub 的 releases 下载地址本来就会
 /// 302 到各自的 CDN 或对象存储，限同主机等于把正常更新掐死。
 /// 所以改成**允许列表**：只认与本项目发布相关的域，其余一律拒绝。
+///
+/// **这份清单必须跟真实跳转链路对齐**（2026-11-29 实测）：
+/// - Gitee：`gitee.com` → `gitee.com/attach_files/...` → **`foruda.gitee.com`**
+/// - GitHub：`github.com` → `release-assets.githubusercontent.com` → 200
+/// 漏一个域就等于把正常更新拦死。新增发布渠道时必须重测链路并补进来。
 const Set<String> _trustedDownloadHosts = <String>{
-  // 本项目发布页
+  // 本项目发布页（同时覆盖其 CDN 子域：foruda.gitee.com 等）
   'gitee.com',
   'github.com',
-  'objects.githubusercontent.com',
-  // GitHub Releases 与 raw 的实际承载
+  // GitHub Releases 与 raw 的实际承载（release-assets.githubusercontent.com 等）
   'githubusercontent.com',
-  'raw.githubusercontent.com',
-  // Gitee 的附件/对象存储承载（域名后缀匹配）
-  'giteeusercontent.com',
+  'githubappusercontent.com',
 };
 
 /// 判断跳转目标主机是否可信。
 ///
-/// 用后缀匹配而非全等，因为 CDN 常见形态是 `xxx.giteeusercontent.com`
-/// 这类多级子域；只对登记过的域做 `.` 边界判断，避免 `evilgitee.com`
-/// 这种「后缀看起来像」的绕过。
+/// 用后缀匹配而非全等，因为 CDN 常见形态是 `foruda.gitee.com` /
+/// `release-assets.githubusercontent.com` 这类多级子域；只对登记过的域做
+/// `.` 边界判断，避免 `evilgitee.com` 这种「后缀看起来像」的绕过。
 ///
 /// 本机回环（127.0.0.1 / localhost / ::1）放行且不限 https：
 /// 单元测试的假服务器与用户本机自建源都是 http，卡在这里会把正常路径拒掉。
+///
+/// **代理不受影响**：这里判的是 URL 里的目标主机名（跳转目标），
+/// 与实际走不走代理、走哪个代理解析出来的 IP 无关。用户配了 HTTP 代理时，
+/// DNS 由代理解析，`url.host` 仍然是原始域名，所以判断口径不变。
 bool isTrustedDownloadHost(Uri url) {
   final String h = url.host.toLowerCase();
   final bool loopback = h == '127.0.0.1' ||

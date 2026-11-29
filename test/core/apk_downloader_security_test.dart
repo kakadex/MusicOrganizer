@@ -30,11 +30,13 @@ void main() {
     });
 
     test('CDN 多级子域放行', () {
+      // 实测：Gitee 附件的真实承载是 foruda.gitee.com（gitee.com 的子域）
       expect(
         isTrustedDownloadHost(
-            Uri.parse('https://abc.giteeusercontent.com/file.apk')),
+            Uri.parse('https://foruda.gitee.com/attach_file/x/a.apk')),
         isTrue,
       );
+      // GitHub Releases 的承载
       expect(
         isTrustedDownloadHost(
             Uri.parse('https://release-assets.githubusercontent.com/x')),
@@ -75,6 +77,40 @@ void main() {
       expect(isTrustedDownloadHost(Uri.parse('http://127.0.0.1:8080/a')), isTrue);
       expect(isTrustedDownloadHost(Uri.parse('http://localhost:8080/a')), isTrue);
       expect(isTrustedDownloadHost(Uri.parse('http://[::1]:8080/a')), isTrue);
+    });
+
+    test('真实发布链路必须全部放行（2026-11-29 实测）', () {
+      // 这条锁住「防护别把正常更新拦死」。
+      // Gitee：gitee.com → gitee.com/attach_files → foruda.gitee.com
+      // GitHub：github.com → release-assets.githubusercontent.com
+      // 漏一个域就等于用户下不了包。
+      expect(
+        isTrustedDownloadHost(Uri.parse(
+            'https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.17/a.apk')),
+        isTrue,
+      );
+      expect(
+        isTrustedDownloadHost(Uri.parse(
+            'https://gitee.com/kakadex/musicorganizer/attach_files/3624262/download/a.apk')),
+        isTrue,
+      );
+      expect(
+        isTrustedDownloadHost(Uri.parse(
+            'https://foruda.gitee.com/attach_file/1794052078170414244/a.apk?token=x')),
+        isTrue,
+        reason: 'Gitee 附件的真实承载，漏了它更新必失败',
+      );
+      expect(
+        isTrustedDownloadHost(Uri.parse(
+            'https://github.com/kakadex/MusicOrganizer/releases/download/v0.3.17/a.apk')),
+        isTrue,
+      );
+      expect(
+        isTrustedDownloadHost(Uri.parse(
+            'https://release-assets.githubusercontent.com/github-production-release-asset/x/a.apk')),
+        isTrue,
+        reason: 'GitHub Releases 的真实承载',
+      );
     });
   });
 

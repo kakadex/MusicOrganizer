@@ -6,7 +6,7 @@
 library;
 
 /// 完整版本串：`X.Y.Z-ABC123`（UI 顶栏 / 设置页展示）。
-const String kAppVersionFull = '0.3.17-7G39P9';
+const String kAppVersionFull = '0.3.17-0WZMUW';
 
 /// 语义版本（与 VERSION 文件一致）。
 const String kAppVersion = '0.3.17';
