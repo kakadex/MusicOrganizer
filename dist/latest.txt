@@ -1,12 +1,12 @@
-version=0.3.19
-tag=v0.3.19
+version=0.3.20
+tag=v0.3.20
 # 下载直链走 Gitee（国内实测 ~1.8MB/s，够快）。每个新版本号是全新 URL，
 # 不存在「重传覆盖后 CDN 还吐旧包」的问题——那个坑只在同名文件重传时出现。
-apk=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.19/MusicOrganizer-0.3.19-android-arm64-v8a.apk
+apk=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.20/MusicOrganizer-0.3.20-android-arm64-v8a.apk
 size=20517010
-sha256=50140538964aca7a4e05ce96af56805d4f600e93a84301829902edd9670554af
-zip=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.19/MusicOrganizer-0.3.19-windows-x64.zip
-zip_size=13387227
-zip_sha256=8c566f9c339025f8435ca5be8dcf1435846a6edbbe6e5dd2d674edd8af10bd93
-page=https://gitee.com/kakadex/MusicOrganizer/releases/v0.3.19
-summary=右键菜单扩到十项、资源管理器定位、滚动条常显、列宽可拖拽；手机端界面不变
+sha256=7c486b71b85a2efed906e28532fb37d600f1dfad1bba29f5fce20a67ca67b182
+zip=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.20/MusicOrganizer-0.3.20-windows-x64.zip
+zip_size=13114974
+zip_sha256=cdd907295b4ab20813e77880bb24997cb999729aee2e82ec6822ad61bd43c1de
+page=https://gitee.com/kakadex/MusicOrganizer/releases/v0.3.20
+summary=修好表格竖线上下错位与左右大面积空白；底部抽屉改居中对话框；手机端界面不变
