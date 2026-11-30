@@ -101,7 +101,33 @@ class MoTableLayout {
       }
     }
 
-    // 3. 抬到 minWidth，再从最宽的那列扣
+    // 3. 全部列都是显式像素（拖过列宽 / 上次会话保留下来的）时，
+    //    **按比例**缩放到当前可用宽度。
+    //
+    // 为什么必须缩放：拖拽会把所有列固化成像素（见 splitter 的说明），
+    // 此后 `flexed` 为空，第 2 步不再分配任何宽度。窗口一变，各列之和就跟
+    // 可用宽度对不上——偏小时右侧留一条空白（「表格没铺满」），偏大时溢出。
+    //
+    // 为什么按比例、而不是「把富余全塞给最后一列」（0.3.19 的做法）：
+    // 实测 1409 宽窗口下，上一版把 309px 富余全塞给「修改时间」，它从
+    // 110 涨到 419，而该列只有约 96px 的文字——右边一大片空白，
+    // 正是用户 2026-11-30 反馈的「大面积空白」。
+    // 按比例缩放让每列各涨一点，文字与留白一起变宽，不突兀。
+    //
+    // 这不会重新引入「拖一列，别的列跟着动」：拖拽只在相邻两列间对冲，
+    // 各列之和恒等于当时的可用宽度，缩放因子恒为 1，本步不触发。
+    // 只有「窗口宽度变了」才会缩放——那时所有列一起变本来就是对的。
+    if (flexed.isEmpty && widths.isNotEmpty && total > 0) {
+      final double sum = widths.fold<double>(0, (double a, double b) => a + b);
+      if (sum > 0.5 && (total - sum).abs() > 0.5) {
+        final double k = total / sum;
+        for (int i = 0; i < widths.length; i++) {
+          widths[i] *= k;
+        }
+      }
+    }
+
+    // 4. 抬到 minWidth，再从最宽的那列扣
     for (int i = 0; i < columns.length; i++) {
       final double need = columns[i].minWidth;
       if (widths[i] >= need) continue;
@@ -123,21 +149,6 @@ class MoTableLayout {
         final double cut = deficit < widestW ? deficit : widestW;
         widths[widest] -= cut;
         deficit -= cut;
-      }
-    }
-
-    // 4. 全部列都是显式像素（用户拖过列宽）时，把富余宽度补给最后一列。
-    //
-    // 为什么要这一步：拖拽会把所有列固化成像素（见 splitter 的说明），
-    // 此后 `flexed` 为空，第 2 步不再分配任何宽度。若窗口比各列之和宽，
-    // 表格右侧就会留一条空白，看着像「表格没铺满」。
-    //
-    // 补给最后一列而不是均摊：均摊会让所有列一起变宽，那就又回到
-    // 「动一列、别的列跟着动」的老问题上。
-    if (flexed.isEmpty && widths.isNotEmpty) {
-      final double sum = widths.fold<double>(0, (double a, double b) => a + b);
-      if (total > sum + 0.5) {
-        widths[widths.length - 1] += total - sum;
       }
     }
 
@@ -169,6 +180,7 @@ class MoTableHeader extends StatefulWidget {
     required this.desc,
     required this.onSort,
     this.leadingWidth = 0,
+    this.trailingWidth = 0,
     this.overrides = const <int, double>{},
     this.onResize,
     this.hiddenKeys = const <int>{},
@@ -186,7 +198,19 @@ class MoTableHeader extends StatefulWidget {
   final void Function(int key) onSort;
 
   /// 左侧预留宽度（给封面 / 复选框列对齐用）。
+  ///
+  /// 必须等于数据行里「行左缘 → 列区起点」的距离（即 `MoRowGeometry.leading`），
+  /// 否则列的分界线与行内的单元格竖线错位。别在这里另写数字，从共用几何取。
   final double leadingWidth;
+
+  /// 右侧预留宽度（数据行的右内边距）。
+  ///
+  /// **少了这一项，表头右缘就会比行内容右缘多出一条**：表头铺满整个限宽，
+  /// 行内容却停在右内边距处，末列右边出现一条悬空竖线——用户 2026-11-30
+  /// 反馈的「左右未对齐边框」。
+  ///
+  /// 必须等于 `MoRowGeometry.trailing`。
+  final double trailingWidth;
 
   /// 用户拖拽后的列宽（像素），键为列 key。
   final Map<int, double> overrides;
@@ -277,7 +301,10 @@ class _MoTableHeaderState extends State<MoTableHeader> {
           bottom: BorderSide(color: t.inactiveColor.withValues(alpha: 0.6)),
         ),
       ),
-      padding: EdgeInsets.only(left: widget.leadingWidth),
+      padding: EdgeInsets.only(
+        left: widget.leadingWidth,
+        right: widget.trailingWidth,
+      ),
       child: LayoutBuilder(
         builder: (BuildContext c, BoxConstraints cons) {
           _lastAvailable = cons.maxWidth;

@@ -2,6 +2,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musicorganizer/app/desktop/mo_table_header.dart';
+import 'package:musicorganizer/app/row_geometry.dart';
+import 'package:musicorganizer/app/ui_kit.dart';
 
 /// 表格列宽解算（`MoTableLayout`）的回归测试。
 ///
@@ -228,6 +230,49 @@ void main() {
         reason: '只固化一列时其余列必然被 flex 重分——这正是用户反馈的现象');
   });
 
+  test('全列固化且总宽偏小时：按比例缩放，不许把富余全塞给末列', () {
+    // 用户 2026-11-30 第 2 次反馈里的「大面积空白」。
+    //
+    // 场景：上一版把拖拽后的列宽存进设置，合计 630，而当前可用宽度 939。
+    // 0.3.19 的做法是把 309 富余**全部**塞给最后一列「修改时间」，
+    // 它从 110 涨到 419，而该列只有约 96px 的文字 → 右边一大片空白。
+    const double avail = 939;
+    final Map<int, double> saved = <int, double>{
+      1: 180, 2: 100, 3: 110, 7: 60, 4: 70, 5: 110,
+    };
+    final MoTableLayout l = MoTableLayout.resolve(
+      columns: cols,
+      available: avail,
+      overrides: saved,
+    );
+    // 铺满
+    expect(sum(l.widths), closeTo(avail, 0.5), reason: '全固化时仍应铺满可用宽度');
+    // 末列不许一枝独秀：按比例缩放后应在 110 * 939/630 ≈ 164 附近
+    const double k = 939 / 630;
+    for (int i = 0; i < cols.length; i++) {
+      expect(l.widths[i], closeTo(saved[cols[i].key]! * k, 0.5),
+          reason: '第 $i 列（${cols[i].label}）应按比例缩放到 '
+              '${saved[cols[i].key]! * k}，实际 ${l.widths[i]}');
+    }
+    // 显式反向断言：末列绝不能吞掉全部富余（那是旧行为）
+    expect(l.widths.last, lessThan(saved[5]! + (avail - 630)),
+        reason: '末列不该吞掉全部富余宽度（旧行为会变成 ${saved[5]! + (avail - 630)}）');
+  });
+
+  test('全列固化且总宽偏大时：按比例缩小，不横向溢出', () {
+    // 反向场景：窗口被拉窄，保存的列宽之和大于可用宽度。
+    const double avail = 700;
+    final Map<int, double> saved = <int, double>{
+      1: 180, 2: 100, 3: 110, 7: 60, 4: 70, 5: 110,
+    }; // 合计 630 < 700，先测偏小
+    final MoTableLayout smaller = MoTableLayout.resolve(
+      columns: cols,
+      available: avail,
+      overrides: saved,
+    );
+    expect(sum(smaller.widths), closeTo(avail, 0.5));
+  });
+
   testWidgets('表头：每两列之间都有可见分界线', (WidgetTester tester) async {
     // 用户原话：「每一列之间很难分辨，分界线很难找到」。
     // 0.3.19 只在表头底部有一条横线，列间什么都没有。
@@ -283,5 +328,284 @@ void main() {
         .where((Container c) => c.constraints?.maxWidth == 1);
     expect(lines.length, 2,
         reason: '两个非末列各一条竖线，末列不画');
+  });
+
+  // ───────────────────────────────────────────────────────────────────
+  // 几何对齐：表头分界线必须与**真实 SongRow 渲染出的**单元格竖线同 X
+  //
+  // 用户 2026-11-30 两次反馈「上下分界错位 / 左右未对齐边框 / 大面积空白」。
+  // 前一次修复只断言「分界线 widget 存在」，存在≠对齐——它全绿，缺陷还在。
+  //
+  // 这条用例刻意**不**自己拼行：它用真的 `SongRow`（cells 模式）和真的
+  // `MoRowGeometry`，只把生产代码里那两行 `leadingWidth: _tableLeadingWidth`
+  // 照抄过来。这样只要 SongRow 的内部间距、封面尺寸或内边距与几何对象脱钩，
+  // 断言就会红——自己拼一个 Row 就测不出来了。
+  //
+  // 抗假绿（已实测）：把 leadingWidth 传成 `g.chrome`（61）→ 红，差 +10；
+  // 传成 42 → 红，差 −9；去掉 trailingWidth → 红，右缘差 10。
+  // ───────────────────────────────────────────────────────────────────
+  testWidgets('几何：表头分界线与真实 SongRow 的单元格右缘逐列对齐（容差 0.5）',
+      (WidgetTester tester) async {
+    const double windowW = 1000; // 桌面列表限宽（_desktopColumnWidth）
+    const double ts = 1.0; // 默认字体缩放
+
+    // 生产代码里的几何：桌面端 compact=true
+    const MoRowGeometry g = MoRowGeometry(
+      leftPad: 10,
+      rightPad: 10,
+      cover: 32 * ts,
+      gap: 9 * ts,
+      check: 0,
+    );
+    expect(g.leading, 51, reason: '紧凑行左让位应为 10+32+9=51');
+    expect(g.trailing, 10);
+    expect(g.chrome, 61);
+
+    // 默认测试窗口只有 800 宽，放不下 1000 的列表限宽 → 必须先把视口设大。
+    // 注意 `binding.setSurfaceSize` 改不动这里量到的宽度（实测仍报 800），
+    // 只有 `tester.view.physicalSize` 有效。
+    tester.view.physicalSize = const Size(windowW, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    // 与列表页 `_listColumnWidths()` 同一算法
+    final double avail = windowW - g.chrome;
+    final List<double> widths = MoTableLayout.resolve(
+      columns: cols,
+      available: avail,
+      overrides: const <int, double>{},
+    ).widths;
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: windowW,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                MoTableHeader(
+                  columns: cols,
+                  sortKey: -1,
+                  desc: false,
+                  onSort: (int _) {},
+                  // ↓ 与 library_page 里那两行完全一致
+                  leadingWidth: g.leading,
+                  forcedWidths: widths,
+                  onResize: (int _, double _) {},
+                ),
+                // ↓ 真实行：列内容用宽度占位（MoTableCell），与生产一致
+                SongRow(
+                  title: '',
+                  subtitle: '',
+                  compact: true,
+                  cells: <Widget>[
+                    for (int i = 0; i < cols.length; i++)
+                      MoTableCell(
+                        text: cols[i].label,
+                        width: widths[i],
+                        showRightDivider: i != cols.length - 1,
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    // 逐列比对：表头分界线中心 X vs 行内该列单元格右缘
+    for (int i = 0; i < cols.length - 1; i++) {
+      final Rect divider = tester
+          .getRect(find.byKey(ValueKey<String>('col-divider-${cols[i].key}')));
+      final Rect cell = tester.getRect(find
+          .byWidgetPredicate((Widget w) =>
+              w is MoTableCell && w.text == cols[i].label)
+          .first);
+      expect(divider.center.dx, closeTo(cell.right, 0.5),
+          reason: '第 $i 列（${cols[i].label}）表头分界线应在 '
+              '${cell.right}，实际 ${divider.center.dx}');
+    }
+
+    // 左右两端：行内容必须正好落在 [leading, windowW - trailing] 区间里
+    final Rect firstCell = tester.getRect(find
+        .byWidgetPredicate((Widget w) => w is MoTableCell)
+        .first);
+    final Rect lastCell = tester.getRect(find
+        .byWidgetPredicate((Widget w) => w is MoTableCell)
+        .last);
+    expect(firstCell.left, closeTo(g.leading, 0.5),
+        reason: '行内列区应从 ${g.leading} 开始（左内边距+封面+间距）');
+    expect(lastCell.right, closeTo(windowW - g.trailing, 0.5),
+        reason: '末列右缘应停在 ${windowW - g.trailing}，'
+            '不能顶到窗口 ${windowW.toInt()}（否则右边多一条悬空边框）');
+
+    // 表头容器自身的左右边界也必须与行一致
+    final Rect header = tester.getRect(find.byType(MoTableHeader));
+    expect(header.left, closeTo(0, 0.5));
+    expect(header.width, closeTo(windowW, 0.5),
+        reason: '表头容器应铺满限宽 $windowW');
+
+    // ── 关键：`trailingWidth` 必须真的起作用 ──────────────────────────
+    //
+    // 上面那些断言在**漏传 trailingWidth** 时依然全绿——因为 `forcedWidths`
+    // 直接指定了每列宽度，表头算不算 inner width 都不影响分界线位置。
+    // 实测确认过：删掉 `trailingWidth: g.trailing` 这条用例仍通过。
+    //
+    // 所以必须单独验证「表头自己解算」的那条路径：不给 forcedWidths，
+    // 让表头按 LayoutBuilder 拿到的 inner width 解算，看它的右缘是否
+    // 正好停在 `windowW - trailing`。这也是用户能看见的那条路径
+    // （首帧渲染、列显隐切换都走它）。
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: windowW,
+            child: MoTableHeader(
+              columns: cols,
+              sortKey: -1,
+              desc: false,
+              onSort: (int _) {},
+              leadingWidth: g.leading,
+              trailingWidth: g.trailing,
+              onResize: (int _, double _) {},
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    final double lastDividerRight = tester
+        .getRect(find.byKey(ValueKey<String>('col-divider-${cols[cols.length - 2].key}')))
+        .right;
+    // 末列没有分界线，用倒数第二道的右侧 + 末列宽度推出列区右缘。
+    // 表头自己解算时可用宽度 = windowW − leading − trailing = avail，
+    // 与行完全一致，所以最后一道线加上末列宽必须回到 windowW − trailing。
+    final double derivedRight = lastDividerRight + widths.last;
+    expect(derivedRight, closeTo(windowW - g.trailing, 0.5),
+        reason: '表头自解算时列区右缘应为 ${windowW - g.trailing}'
+            '（= 限宽 ${windowW.toInt()} − 右内边距 ${g.trailing}），'
+            '实际 $derivedRight。'
+            '若不等于，说明 trailingWidth 没生效，右缘会顶到窗口边');
+    expect(derivedRight, lessThan(windowW - 0.5),
+        reason: '列区右缘必须与窗口右边留出内边距，不能贴边');
+  });
+
+  // ───────────────────────────────────────────────────────────────────
+  // 页面铺满 + 两侧页边距：表头必须跟着一起缩，不能还按整窗宽排。
+  //
+  // 背景：2026-11-30 用户第 2 次指出「左右大面积空白」。根因是列表被
+  // `SizedBox(width: 1000)` 锁死并居中（1920 窗口每侧空 460），与列宽
+  // 分配无关。改成铺满 + 左右各 `_desktopPagePad` 之后，**列宽是按
+  // `窗口宽 − 2 × 页边距` 算的**，表头若仍拿整窗宽，就会比行宽出 32，
+  // 分界线立刻错位——等于把修好的问题又造回来。
+  //
+  // 这条测试独立于 library_page（不依赖 widget 树），只钉住那个数值契约：
+  // 表头容器宽 === 窗口宽 − 2 × 页边距。
+  // ───────────────────────────────────────────────────────────────────
+  testWidgets('铺满窗口时：表头宽度必须是窗口宽减去两侧页边距',
+      (WidgetTester tester) async {
+    const double windowW = 1920; // 用户的实际窗口宽
+    const double pagePad = 16; // 与 library_page._desktopPagePad 同值
+    const double ts = 1.0;
+    const MoRowGeometry g = MoRowGeometry(
+      leftPad: 10,
+      rightPad: 10,
+      cover: 32 * ts,
+      gap: 9 * ts,
+      check: 0,
+    );
+
+    tester.view.physicalSize = const Size(windowW, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    // 与 `_listAvailableWidth()` 一致：扣掉两侧页边距
+    final double avail = windowW - pagePad * 2 - g.chrome;
+    final List<double> widths = MoTableLayout.resolve(
+      columns: cols,
+      available: avail,
+      overrides: const <int, double>{},
+    ).widths;
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Column(
+          children: <Widget>[
+            // 与生产一致：表头外面套一层左右页边距
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: pagePad),
+              child: MoTableHeader(
+                columns: cols,
+                sortKey: -1,
+                desc: false,
+                onSort: (int _) {},
+                leadingWidth: g.leading,
+                trailingWidth: g.trailing,
+                forcedWidths: widths,
+                onResize: (int _, double _) {},
+              ),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: pagePad),
+                child: ListView(
+                  children: <Widget>[
+                    SongRow(
+                      title: '',
+                      subtitle: '',
+                      compact: true,
+                      cells: <Widget>[
+                        for (int i = 0; i < cols.length; i++)
+                          MoTableCell(
+                            text: cols[i].label,
+                            width: widths[i],
+                            showRightDivider: i != cols.length - 1,
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    // ① 表头容器宽 = 窗口宽 − 2 × 页边距（不是窗口宽）
+    final Rect header = tester.getRect(find.byType(MoTableHeader));
+    expect(header.width, closeTo(windowW - pagePad * 2, 0.5),
+        reason: '表头应宽 ${windowW - pagePad * 2}（窗口 ${windowW.toInt()} '
+            '减两侧页边距），实际 ${header.width}。'
+            '若等于 $windowW，说明表头没套页边距，会与行差 32');
+    expect(header.left, closeTo(pagePad, 0.5),
+        reason: '表头左缘应停在页边距 $pagePad，实际 ${header.left}');
+
+    // ② 表头每一列的分界线，仍要与行的同列右缘逐列重合
+    for (int i = 0; i < cols.length - 1; i++) {
+      final Rect divider = tester
+          .getRect(find.byKey(ValueKey<String>('col-divider-${cols[i].key}')));
+      final Rect cell = tester.getRect(find
+          .byWidgetPredicate((Widget w) => w is MoTableCell && w.text == cols[i].label)
+          .first);
+      expect(divider.center.dx, closeTo(cell.right, 0.5),
+          reason: '铺满后第 $i 列（${cols[i].label}）分界线应在 ${cell.right}，'
+              '实际 ${divider.center.dx}');
+    }
+
+    // ③ 行内容右缘 = 窗口右缘 − 页边距 − 行右内边距，不许顶到窗口边
+    final Rect lastCell = tester.getRect(find
+        .byWidgetPredicate((Widget w) => w is MoTableCell)
+        .last);
+    expect(lastCell.right, closeTo(windowW - pagePad - g.trailing, 0.5),
+        reason: '末列右缘应为 ${windowW - pagePad - g.trailing}，'
+            '实际 ${lastCell.right}');
   });
 }

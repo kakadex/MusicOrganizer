@@ -7,6 +7,7 @@ import '../core/log/log.dart';
 import '../core/model/task_control.dart';
 import '../core/task/task_center.dart';
 import 'repo.dart';
+import 'row_geometry.dart';
 import 'theme/mo_colors.dart';
 import 'theme/palette.dart';
 
@@ -545,9 +546,16 @@ class SongRow extends StatelessWidget {
     // 字体缩放（0.4.1）：CoverBox 等「非文字」元素不会跟着 textScaler 放大，
     // 150% 时会出现「大字配小封面」的比例失调（用户反馈「部分字体显示不协调」）。
     // 这里按当前缩放倍率同步放大封面与间距，让整行比例保持一致。
+    //
+    // **横向几何不在这里算**：内边距 / 封面 / 间距 / 勾选框全部取自
+    // `MoRowGeometry`，因为表格模式下表头必须和这一行落在同一个 X 上。
+    // 各算各的正是 2026-11-30「分界线上下错位」的根因。
     final double ts = (MediaQuery.maybeOf(context)?.textScaler.scale(100) ?? 100) / 100;
-    final double coverBase = compact ? 32 : 46;
-    final double gapBase = compact ? 9 : 12;
+    final MoRowGeometry g = MoRowGeometry.of(
+      compact: compact,
+      textScale: ts,
+      selectionMode: selectionMode,
+    );
     return InkWell(
       onTap: onTap,
       onLongPress: onLongPress,
@@ -555,9 +563,12 @@ class SongRow extends StatelessWidget {
       onSecondaryTapUp: onSecondaryTapUp,
       borderRadius: BorderRadius.circular(MoKit.radiusRow),
       child: Container(
-        padding: compact
-            ? const EdgeInsets.symmetric(horizontal: 10, vertical: 3)
-            : const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+        padding: EdgeInsets.only(
+          left: g.leftPad,
+          right: g.rightPad,
+          top: compact ? 3 : 7,
+          bottom: compact ? 3 : 7,
+        ),
         decoration: BoxDecoration(
           color: selected ? MoKit.soft(context) : null,
           borderRadius: BorderRadius.circular(MoKit.radiusRow),
@@ -573,8 +584,8 @@ class SongRow extends StatelessWidget {
                   color: selected ? MoKit.primary(context) : MoKit.faint(context),
                 ),
               ),
-            CoverBox(bytes: cover, size: coverBase * ts),
-            SizedBox(width: gapBase * ts),
+            CoverBox(bytes: cover, size: g.cover),
+            SizedBox(width: g.gap),
             // 表格模式：把「标题 + 副标题」那两行换成一行列单元格。
             //
             // `cells` 由列表页按 [_tableColumns] 的 flex 组装好传进来，
@@ -612,7 +623,10 @@ class SongRow extends StatelessWidget {
                   ],
                 ),
               ),
-            ?trailing,
+            // 表格模式下 [trailing] 必须丢掉：列区已按「整行宽 − chrome」
+            // 精确铺满，再塞一个尾部控件进去会把 Row 撑出 10dp 溢出，
+            // 表现为右缘多出一小截、和表头对不上。
+            if (cells == null) ?trailing,
           ],
         ),
       ),

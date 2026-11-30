@@ -11,6 +11,7 @@ import '../../app/cover_pack_store.dart';
 import '../../app/cover_thumb_cache.dart';
 import '../../app/repo.dart';
 import '../../app/repo_changes.dart';
+import '../../app/row_geometry.dart';
 import '../../app/ui_kit.dart';
 import '../../core/match/match_queue.dart';
 import '../../core/task/match_runner.dart';
@@ -1150,39 +1151,42 @@ class _LibraryPageState extends State<LibraryPage> {
     );
   }
 
-  /// 桌面列表列的宽度上限。
+  /// 桌面端页面左右内边距。
   ///
-  /// 搜索框 / 筛选条 / 列表三者共用这一个值，否则会各占各的宽——
-  /// 实测踩到过：宽窗口下搜索框和筛选条拉满全屏，而列表被限在中间 1000dp，
-  /// 左边对不齐、右边空一大块（用户 2026-11-29 截图指出）。
-  static const double _desktopColumnWidth = 1000;
+  /// 搜索框 / 筛选条 / 列表三者共用这一个值，保证它们左边界落在同一条竖线上。
+  ///
+  /// **以前这里是 `_desktopColumnWidth = 1000` 的硬上限 + 居中**——宽窗口下
+  /// 两侧各留出 `(窗口宽 − 1000) ÷ 2` 的死白（1920 窗口 → 每侧 460），这正是
+  /// 用户 2026-11-30 两次截图指出的「左右大面积空白」。
+  ///
+  /// 0.3.9 加这个上限的初衷是「别让文字横跨整个 4K 屏」，但拿整块列表居中
+  /// 是错的手段：真要限制可读性，该限制的是**文字列**宽，不是把整个表格缩到
+  /// 中间。Windows 资源管理器在 1920 下是铺满的。
+  ///
+  /// 现在改为**随窗口伸缩、只留页边距**（改造方案 §中-2 的原定做法）。
+  static const double _desktopPagePad = 16;
 
-  /// 桌面端把子项收进「与列表同宽、同左边界」的列；手机端原样返回。
+  /// 桌面端给子项加页面左右内边距；手机端原样返回（手机有自己的内边距）。
   ///
-  /// 用 `Align(center) + SizedBox(width)` 而不是 `Center`：裸 Center 会让
-  /// 子项按内容自然宽度布局，横向 ListView（筛选条）会塌成 0 宽。
+  /// 注意：这里**只加内边距、不再限宽**。表头与行各自都会被套上同样一层，
+  /// 因此两边的横向起点天然一致，不需要再往 `MoRowGeometry` 里叠这个数
+  /// （叠了就是重复计算，等于回到「三处各算各的」老路）。
   Widget _desktopColumn(Widget child) {
     if (!Repo.isDesktop) return child;
-    final double w = MediaQuery.maybeOf(context)?.size.width ?? 0;
-    if (w <= _desktopColumnWidth) return child;
-    // 用 Center + SizedBox 而不是 Align。
-    //
-    // 2026-11-29 实测记录：一开始用 `Align(alignment: topCenter)`，探针显示
-    // 子项约束确实是 1000，但视觉上搜索框右端与列表右端仍有偏差。
-    // `Center` 会把子项压到内容尺寸再居中，配合 SizedBox 的定宽更稳。
-    // 现在的宽度与 `_body` 里列表的限宽是同一个常量，两端一致。
-    return Center(
-      child: SizedBox(width: _desktopColumnWidth, child: child),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: _desktopPagePad),
+      child: child,
     );
   }
 
   Widget _searchBar() {
-    // 桌面端左右内边距为 0：搜索框要撑满 [_desktopColumnWidth] 这一列，
-    // 才能和下面的列表行右端对齐。
+    // 桌面端这里左右内边距为 0：外层 [_desktopColumn] 已经给了
+    // [_desktopPagePad]，搜索框要撑满那层内边距之内的宽度，才能和下面的
+    // 列表行左右两端都对齐。这里再加一次就是重复计算。
     //
-    // 2026-11-29 实测踩到过：这里原来固定 16dp 内边距，导致搜索框比列窄
-    // 32dp，宽窗口下右端明显比列表短一截（用户截图箭头指出）。
-    // 手机端仍保留 16dp——手机上没有限宽列，内边距就是它该有的样子。
+    // 2026-11-29 实测踩到过：这里原来固定 16dp 内边距，导致搜索框比列表
+    // 窄 32dp，宽窗口下右端明显比列表短一截（用户截图箭头指出）。
+    // 手机端仍保留 16dp——手机上没有那层外层内边距，内边距就由它自己给。
     final double side = Repo.isDesktop ? 0 : MoKit.pagePad;
     return Padding(
       padding: EdgeInsets.fromLTRB(side, 0, side, 8),
@@ -1225,8 +1229,9 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 
   Widget _chipRow() {
-    // 与 [_searchBar] 同一口径：桌面端左右不留内边距，让筛选条和列表行
-    // 左右两端都对齐到 [_desktopColumnWidth] 这一列；手机端保留 16dp。
+    // 与 [_searchBar] 同一口径：桌面端这里左右不留内边距（外层
+    // [_desktopColumn] 已给 [_desktopPagePad]），筛选条与列表左右对齐；
+    // 手机端保留 16dp。
     final double side = Repo.isDesktop ? 0 : MoKit.pagePad;
     return SizedBox(
       height: 34,
@@ -1344,20 +1349,20 @@ class _LibraryPageState extends State<LibraryPage> {
     if (!Repo.isDesktop) {
       return RefreshIndicator(onRefresh: _scan, child: content);
     }
-    // 桌面宽窗口：**列表区**限宽并居中，宽度与搜索框 / 筛选条共用
-    // [_desktopColumnWidth]，三者左边界必须对齐。
+    // 桌面宽窗口：列表区**铺满可用宽度**，只留页面内边距。
     //
-    // 注意：限宽用 Center + SizedBox——`Align` 会让子项仍拿全宽约束，
-    // 配合搜索框自身内边距会导致右端对不齐（实测踩到过）。
-    final Widget clipped = Center(
-      child: SizedBox(
-        width: (MediaQuery.maybeOf(context)?.size.width ?? 0) >
-                _desktopColumnWidth
-            ? _desktopColumnWidth
-            : null,
-        child: ClipRect(child: content),
-      ),
-    );
+    // 历史：0.3.9 这里是 `Center + SizedBox(width: 1000)`——列表锁 1000dp
+    // 居中，1920 窗口两侧各空 460。那是「左右大面积空白」的直接原因，
+    // 与列宽分配无关（用户 2026-11-30 第 2 次指出后查明）。
+    //
+    // 用 Padding 而不是 Center + SizedBox：不再有任何宽度上限，
+    // 窗口多宽列表就多宽。
+    final Widget clipped = Repo.isDesktop
+        ? Padding(
+            padding: const EdgeInsets.symmetric(horizontal: _desktopPagePad),
+            child: ClipRect(child: content),
+          )
+        : content;
     // 表格模式（Windows）：列表上方加一行表头，点列头排序。
     //
     // 只补表头这一层，行内容仍是原来的 `_row`——不动已有的封面加载、
@@ -1366,26 +1371,24 @@ class _LibraryPageState extends State<LibraryPage> {
         ? clipped
         : Column(
             children: <Widget>[
-              Center(
-                child: SizedBox(
-                  width: (MediaQuery.maybeOf(context)?.size.width ?? 0) >
-                          _desktopColumnWidth
-                      ? _desktopColumnWidth
-                      : null,
-                  child: MoTableHeader(
-                    columns: _visibleColumns,
-                    allColumns: _tableColumns,
-                    sortKey: _sort,
-                    desc: _desc,
-                    onSort: _sortByColumn,
-                    leadingWidth: _tableLeadingWidth,
-                    overrides: _colWidths,
-                    onResize: _resizeColumn,
-                    hiddenKeys: _hiddenCols,
-                    onToggleColumn: _toggleColumn,
-                    // 与行共用同一份列宽，避免表头与行错位
-                    forcedWidths: _listColumnWidths(),
-                  ),
+              // 表头与列表**必须套同一层内边距**，否则左边界差 16dp、
+              // 分界线立刻上下错位（上一轮的结构性问题就是这类"两边各算"）。
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: _desktopPagePad),
+                child: MoTableHeader(
+                  columns: _visibleColumns,
+                  allColumns: _tableColumns,
+                  sortKey: _sort,
+                  desc: _desc,
+                  onSort: _sortByColumn,
+                  leadingWidth: _tableLeadingWidth,
+                  trailingWidth: _tableTrailingWidth,
+                  overrides: _colWidths,
+                  onResize: _resizeColumn,
+                  hiddenKeys: _hiddenCols,
+                  onToggleColumn: _toggleColumn,
+                  // 与行共用同一份列宽，避免表头与行错位
+                  forcedWidths: _listColumnWidths(),
                 ),
               ),
               Expanded(child: clipped),
@@ -1393,10 +1396,10 @@ class _LibraryPageState extends State<LibraryPage> {
           );
     // 常显滚动条（0.3.19）。
     //
-    // **必须包在 Center 外面**：包在里面（即包 `content`）时，滚动条画在
-    // 1000dp 限宽列的右缘——也就是窗口中间，这正是 2026-11-29 截图 09
-    // 记录的问题。包在 Center 外，滚动条贴的是可用宽度的右缘，宽窗口下
-    // 落在右侧留白里，不压住任何一行文字。
+    // **必须包在列表容器外面**：包在里面（即包 `content`）时，滚动条会画在
+    // 列表自身的右缘；历史上列表被 1000dp 限宽居中时，它就跑到了窗口中间
+    // （2026-11-29 截图 09）。现在列表已铺满，但这条分层仍然保留——滚动条
+    // 归外层管，列表内部不感知滚动条占位，以后再加限宽也不会重现那个问题。
     //
     // 用同一个 [_scrollController]：Scrollbar 自己不去找 ScrollPosition，
     // 它认的是 controller 上挂着的那个，换一个就变成「拖不动」。
@@ -1445,40 +1448,43 @@ class _LibraryPageState extends State<LibraryPage> {
 
   /// 列表里每一行能拿到的可用宽度。
   ///
-  /// 桌面列表被 `min(窗口宽, _desktopColumnWidth)` 限宽并居中，行宽就是这个
-  /// 值；表头用的是同一个限宽，所以两边的 `MoTableLayout.resolve` 输入一致。
+  /// 桌面端列表铺满窗口宽、左右各留 [_desktopPagePad]，所以行的可用宽度
+  /// 是 `窗口宽 − 2 × 页边距`。**这个 32 必须扣**：不扣的话列宽合计会比
+  /// 实际可摆放的宽度多 32，末列被挤出右边界、表头与行又对不上。
+  ///
+  /// 表头用的是同一个函数，所以两边输入一致。
   double _listAvailableWidth() {
     final double w = MediaQuery.maybeOf(context)?.size.width ?? 0;
-    return w > _desktopColumnWidth ? _desktopColumnWidth : w;
+    if (!Repo.isDesktop) return w;
+    final double inner = w - _desktopPagePad * 2;
+    return inner > 0 ? inner : 0;
   }
 
-  /// 行内「不属于列」的宽度：左右 padding + 封面 + 间距 + 多选框。
+  /// 当前这一行的横向几何（唯一真源，见 `app/row_geometry.dart`）。
   ///
-  /// **必须扣掉**，否则列宽按整行宽解算会超出行内可用空间——实测表现是
-  /// `Row` 溢出 19px（RenderFlex overflowed）。行与表头是两套布局：
-  /// 表头只有 [ _tableLeadingWidth ] 的左侧留白，行里则还有封面和 padding。
-  double _rowChromeWidth() {
+  /// 表头要的 `leadingWidth` / `trailingWidth`、列宽解算要扣的 `chrome`
+  /// **全部从这里取**，不允许在本文件另写一份 32/9/10 之类的数字。
+  /// 三处各算各的正是 2026-11-30「上下分界错位 + 左右边框未对齐」的根因。
+  MoRowGeometry get _rowGeom {
     final double ts =
         (MediaQuery.maybeOf(context)?.textScaler.scale(100) ?? 100) / 100;
-    // 与 SongRow 的 compact 分支一致（桌面端 compact = true）：
-    // padding 10*2 + 封面 32 + 间距 9
-    final double padding = _compact ? 20 : 16;
-    final double cover = (_compact ? 32 : 46) * ts;
-    final double gap = (_compact ? 9 : 12) * ts;
-    // 多选态的勾选框：图标 16 + 右间距 6
-    final double check = _selectMode ? 22 : 0;
-    return padding + cover + gap + check;
+    return MoRowGeometry.of(
+      compact: _compact,
+      textScale: ts,
+      selectionMode: _selectMode,
+    );
   }
 
   /// 行内单元格用的像素宽度（与表头同一份解算结果）。
   ///
-  /// 注意可用宽度扣的是 [_rowChromeWidth] 而不是 [_tableLeadingWidth]：
-  /// 行里除了左侧封面还有右侧 padding，两者不相等。列宽取「表头」与「行」
-  /// 两者中较小的那个可用宽度，保证两边都不溢出。
+  /// 可用宽度 = 列区总宽 − 整行非列区宽度（`chrome` = 左内边距 + 封面 +
+  /// 间距 + 勾选框 + 右内边距）。
+  ///
+  /// **不再是「行算一遍、表头算一遍，取较小值」**：那种写法只能让两边「都不
+  /// 溢出」，却让两边的右缘差出 10dp。现在表头通过 `leadingWidth` +
+  /// `trailingWidth` 让出**同样多**的两侧宽度，两边列区宽度天然相等。
   List<double> _listColumnWidths() {
-    final double byRow = _listAvailableWidth() - _rowChromeWidth();
-    final double byHeader = _listAvailableWidth() - _tableLeadingWidth;
-    final double avail = byRow < byHeader ? byRow : byHeader;
+    final double avail = _listAvailableWidth() - _rowGeom.chrome;
     return MoTableLayout.resolve(
       columns: _visibleColumns,
       available: avail,
@@ -1534,10 +1540,15 @@ class _LibraryPageState extends State<LibraryPage> {
     Repo.instance.setSetting('col_hidden', _hiddenCols.join(','));
   }
 
-  /// 表头左侧给封面/勾选留的宽度。
+  /// 表头左侧让出的宽度 = 行内列区起点。取自共用几何，不另算。
+  double get _tableLeadingWidth => _rowGeom.leading;
+
+  /// 表头右侧让出的宽度 = 行右内边距。取自共用几何，不另算。
   ///
-  /// 行里有「封面 34 + 间距 9 + 可能的多选框」，表头跟着让位，列才对得上。
-  double get _tableLeadingWidth => _selectMode ? 58 : 42;
+  /// **必须有这一项**：表头以前只让左侧，右边一直铺到限宽边界（1000），
+  /// 而行内容右缘停在 990 —— 于是表头比行宽出 10dp，末列右侧出现一条
+  /// 悬空的边框，也就是用户看到的「左右未对齐边框」。
+  double get _tableTrailingWidth => _rowGeom.trailing;
 
   /// 点列头排序：点同一列切换升/降序，换列则从升序开始。
   void _sortByColumn(int key) {
