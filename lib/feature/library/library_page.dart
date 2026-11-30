@@ -1487,10 +1487,27 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 
   /// 拖动某列右缘：记录新宽度并落盘。
+  ///
+  /// **关键：第一次拖拽前先把「当前所有列的宽度」整体固化进 [_colWidths]。**
+  ///
+  /// 为什么：`MoTableLayout.resolve` 的规则是「总宽减去已固定列宽，其余按 flex
+  /// 分」。若只把被拖的那列写进 overrides，剩余宽度变小，**其余所有列都会按
+  /// 比例一起缩** —— 这正是用户 2026-11-30 反馈的「拖一列，别的列也在变」。
+  ///
+  /// 固化成像素后所有列都有显式值，`flexed` 为空，就不存在「按比例重分」；
+  /// 拖拽只在相邻两列之间对冲（见 `MoTableHeader._dragSplit`）。
   void _resizeColumn(int key, double width) {
-    setState(() => _colWidths[key] = width);
-    // 拖拽期间不落盘（每帧一次太频繁），松手才写——用 Future.microtask
-    // 合并同一帧内的多次调用。
+    setState(() {
+      // 首次拖拽：把当前解算结果整体固化，之后各列互不牵连
+      if (_colWidths.isEmpty) {
+        final List<double> now = _listColumnWidths();
+        final List<MoTableColumn> cols = _visibleColumns;
+        for (int i = 0; i < cols.length && i < now.length; i++) {
+          _colWidths[cols[i].key] = now[i];
+        }
+      }
+      _colWidths[key] = width;
+    });
     _persistColWidths();
   }
 
@@ -2391,14 +2408,19 @@ class _CoverRowState extends State<_CoverRow> {
       final MoTableColumn c = cols[i];
       final Widget? cell = byKey[c.key];
       if (cell == null) continue;
-      // 宽度按「这一列在可见列里的下标」取，与表头解算一一对应
-      out.add(_withWidth(cell, widthAt(i, c.flex)));
+      // 宽度按「这一列在可见列里的下标」取，与表头解算一一对应；
+      // 最后一列不画右缘竖线（右边没有下一列，画了会在表格右缘多一条）
+      out.add(_withWidth(
+        cell,
+        widthAt(i, c.flex),
+        isLast: i == cols.length - 1,
+      ));
     }
     return out;
   }
 
   /// 给单元格换上真实像素宽度（构造时还不知道，这里统一改）。
-  Widget _withWidth(Widget cell, double width) {
+  Widget _withWidth(Widget cell, double width, {bool isLast = false}) {
     if (cell is MoTableCell) {
       return MoTableCell(
         text: cell.text,
@@ -2406,6 +2428,7 @@ class _CoverRowState extends State<_CoverRow> {
         align: cell.align,
         color: cell.color,
         bold: cell.bold,
+        showRightDivider: !isLast,
       );
     }
     return cell;

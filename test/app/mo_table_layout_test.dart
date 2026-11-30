@@ -161,4 +161,127 @@ void main() {
     await tester.pumpAndSettle();
     expect(toggled, 2, reason: '点被隐藏的列应回调它的 key，供调用方取消隐藏');
   });
+
+  // ---- 2026-11-30 用户反馈的两个问题的回归 ----
+
+  test('全列固化后：拖一列，其余列宽度不变（防「拖一列别的列也变」）', () {
+    // 用户原话：「拖动其中一列的时候，其他的列宽度也在变」。
+    //
+    // 根因：resolve 第 2 步是「总宽减已固定列宽，其余按 flex 分」。
+    // 只固化被拖的那列 → 剩余宽度变小 → 其余列按比例一起缩。
+    //
+    // 这条用例模拟「拖拽开始先固化全列」之后的状态：所有列都在 overrides 里，
+    // 此时改其中两列（拖拽对冲），**其余列必须一字不变**。
+    const double avail = 900;
+    final MoTableLayout before = MoTableLayout.resolve(
+      columns: cols,
+      available: avail,
+      overrides: const <int, double>{},
+    );
+    // 模拟「拖拽开始：把当前解算结果整体固化」
+    final Map<int, double> frozen = <int, double>{
+      for (int i = 0; i < cols.length; i++) cols[i].key: before.widths[i],
+    };
+    // 模拟「拖第 1 列右缘 +50」：第 1 列 +50，第 2 列 -50（相邻对冲）
+    final Map<int, double> after = Map<int, double>.of(frozen)
+      ..[cols[0].key] = frozen[cols[0].key]! + 50
+      ..[cols[1].key] = frozen[cols[1].key]! - 50;
+    final MoTableLayout got = MoTableLayout.resolve(
+      columns: cols,
+      available: avail,
+      overrides: after,
+    );
+    // 第 0、1 列按预期变化
+    expect(got.widths[0], closeTo(before.widths[0] + 50, 0.5),
+        reason: '被拖的那列应变宽 50');
+    expect(got.widths[1], closeTo(before.widths[1] - 50, 0.5),
+        reason: '右邻列应反向补偿 50');
+    // 其余列一字不变——这是本条用例的核心断言
+    for (int i = 2; i < cols.length; i++) {
+      expect(got.widths[i], closeTo(before.widths[i], 0.01),
+          reason: '第 $i 列（${cols[i].label}）不该被拖动影响，'
+              '实际 ${got.widths[i]}，原本 ${before.widths[i]}');
+    }
+  });
+
+  test('未固化时改一列：其余列会被 flex 重分（证明上面那条测试不是假绿）', () {
+    // 这是「反证」用例：如果不先固化全列、只写一列 override，
+    // 其余列**一定**会变。它证明上一条用例的断言有分辨力——
+    // 如果实现退化成「只固化一列」，上一条会红、这一条会绿；
+    // 两者合起来才能证明「固化全列」真的起了作用。
+    const double avail = 900;
+    final MoTableLayout before = MoTableLayout.resolve(
+      columns: cols,
+      available: avail,
+      overrides: const <int, double>{},
+    );
+    final MoTableLayout got = MoTableLayout.resolve(
+      columns: cols,
+      available: avail,
+      // 只固化第 1 列（错误做法）
+      overrides: <int, double>{cols[0].key: before.widths[0] + 50},
+    );
+    // 其余列必然被重分（与 before 不同）
+    final bool anyChanged = <int>[1, 2, 3, 4, 5]
+        .any((int i) => (got.widths[i] - before.widths[i]).abs() > 0.5);
+    expect(anyChanged, isTrue,
+        reason: '只固化一列时其余列必然被 flex 重分——这正是用户反馈的现象');
+  });
+
+  testWidgets('表头：每两列之间都有可见分界线', (WidgetTester tester) async {
+    // 用户原话：「每一列之间很难分辨，分界线很难找到」。
+    // 0.3.19 只在表头底部有一条横线，列间什么都没有。
+    //
+    // 断言方式：每列右缘有一个带 key 的分界线 widget（最后一列除外）。
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: MoTableHeader(
+          columns: cols,
+          sortKey: -1,
+          desc: false,
+          onSort: (int _) {},
+          // 总宽必须 ≤ 测试窗口宽（默认 800），否则 Row 会溢出
+          forcedWidths: const <double>[240, 144, 160, 64, 80, 112],
+          onResize: (int _, double _) {},
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    // 6 列 → 5 条分界线（最后一列右边不画）
+    for (int i = 0; i < cols.length - 1; i++) {
+      expect(find.byKey(ValueKey<String>('col-divider-${cols[i].key}')),
+          findsOneWidget,
+          reason: '第 $i 列（${cols[i].label}）右缘应有分界线');
+    }
+    // 最后一列不该有
+    expect(find.byKey(ValueKey<String>('col-divider-${cols.last.key}')),
+        findsNothing,
+        reason: '最后一列右边不画分界线');
+  });
+
+  testWidgets('数据行：单元格之间也有竖线（整列贯通，不只是表头）',
+      (WidgetTester tester) async {
+    // 用户反馈「每一列之间很难分辨」——只画表头那 30dp 的线不够，
+    // 往下几十行还是没分隔。这条验证 MoTableCell 默认画右缘竖线。
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Row(
+          children: const <Widget>[
+            MoTableCell(text: 'A', width: 100),
+            MoTableCell(text: 'B', width: 100),
+            MoTableCell(text: 'C', width: 100, showRightDivider: false),
+          ],
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    // 前两个单元格各有 1 个 1px 宽的 Container（竖线），最后一个没有
+    final Iterable<Container> lines = tester
+        .widgetList<Container>(find.byType(Container))
+        .where((Container c) => c.constraints?.maxWidth == 1);
+    expect(lines.length, 2,
+        reason: '两个非末列各一条竖线，末列不画');
+  });
 }

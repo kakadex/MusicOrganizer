@@ -126,6 +126,21 @@ class MoTableLayout {
       }
     }
 
+    // 4. 全部列都是显式像素（用户拖过列宽）时，把富余宽度补给最后一列。
+    //
+    // 为什么要这一步：拖拽会把所有列固化成像素（见 splitter 的说明），
+    // 此后 `flexed` 为空，第 2 步不再分配任何宽度。若窗口比各列之和宽，
+    // 表格右侧就会留一条空白，看着像「表格没铺满」。
+    //
+    // 补给最后一列而不是均摊：均摊会让所有列一起变宽，那就又回到
+    // 「动一列、别的列跟着动」的老问题上。
+    if (flexed.isEmpty && widths.isNotEmpty) {
+      final double sum = widths.fold<double>(0, (double a, double b) => a + b);
+      if (total > sum + 0.5) {
+        widths[widths.length - 1] += total - sum;
+      }
+    }
+
     return MoTableLayout(List<double>.unmodifiable(widths));
   }
 }
@@ -143,7 +158,10 @@ class MoTableLayout {
 ///
 /// 0.3.19 补上列宽拖拽与列显隐后，这个判断仍然成立：需要的是「在已有
 /// ListView 上叠一层可调宽的表头」，而不是「换一套表格控件」。
-class MoTableHeader extends StatelessWidget {
+///
+/// 0.3.20 改成 [StatefulWidget]：拖拽过程中要持有「起始宽度快照」与
+/// 「累计位移」两项状态，否则无法做「相邻两列对冲」（见 [_dragSplit]）。
+class MoTableHeader extends StatefulWidget {
   const MoTableHeader({
     super.key,
     required this.columns,
@@ -174,6 +192,8 @@ class MoTableHeader extends StatelessWidget {
   final Map<int, double> overrides;
 
   /// 拖拽结束回调：报告某列的新宽度。
+  ///
+  /// 一次拖拽会调用**两次**（本列 + 右邻列），调用方应合并成一次状态更新。
   final void Function(int key, double width)? onResize;
 
   /// 被隐藏的列 key（右键菜单用）。
@@ -199,6 +219,54 @@ class MoTableHeader extends StatelessWidget {
   final List<double>? forcedWidths;
 
   @override
+  State<MoTableHeader> createState() => _MoTableHeaderState();
+}
+
+class _MoTableHeaderState extends State<MoTableHeader> {
+  /// 最近一次布局的可用宽度（给 [snapshotWidths] 用）。
+  double _lastAvailable = 0;
+
+  /// 拖拽开始时的全列宽度快照（拖拽结束后清空）。
+  ///
+  /// 拖拽期间所有列都必须有显式像素值，否则 `resolve` 会按 flex 重分剩余宽度，
+  /// 表现为「动一列，别的列跟着动」。见 [snapshotWidths] 的说明。
+  Map<int, double>? _dragSnapshot;
+
+  /// 拖拽起始时被拖列与右邻列的宽度（对冲基准）。
+  double _dragBaseLeft = 0;
+  double _dragBaseRight = 0;
+
+  /// 本次拖拽累计位移。
+  ///
+  /// **必须累加**：`onHorizontalDragUpdate` 给的是**每帧增量** `delta.dx`。
+  /// 若直接用 `base + dx`，拖 10px 分成 10 帧（每帧 1px）只会变成 base+1，
+  /// 而不是 base+10——手一慢就「拖不动」。
+  double _dragAccum = 0;
+
+  /// 把当前解算出的各列宽度「固化」成像素快照，返回给调用方保存。
+  ///
+  /// **为什么拖拽前必须先固化**：`MoTableLayout.resolve` 的 flex 分配规则是
+  /// 「总宽减去已固定列宽，其余按 flex 分」。如果只把被拖的那一列写进
+  /// overrides，剩余宽度变小，**其余所有列都会按比例一起缩**——这正是
+  /// 用户 2026-11-30 反馈的「拖一列，别的列也在变」。
+  ///
+  /// 固化成像素后，所有列都在 overrides 里，`flexed` 为空，就没有「按比例
+  /// 重分」这回事了；拖拽只在相邻两列之间对冲。
+  Map<int, double> snapshotWidths() {
+    final Map<int, double> out = <int, double>{};
+    final List<double> w = widget.forcedWidths ??
+        MoTableLayout.resolve(
+          columns: widget.columns,
+          available: _lastAvailable,
+          overrides: widget.overrides,
+        ).widths;
+    for (int i = 0; i < widget.columns.length && i < w.length; i++) {
+      out[widget.columns[i].key] = w[i];
+    }
+    return out;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final f.FluentThemeData t = desktopFluentTheme(context);
     return Container(
@@ -209,25 +277,28 @@ class MoTableHeader extends StatelessWidget {
           bottom: BorderSide(color: t.inactiveColor.withValues(alpha: 0.6)),
         ),
       ),
-      padding: EdgeInsets.only(left: leadingWidth),
+      padding: EdgeInsets.only(left: widget.leadingWidth),
       child: LayoutBuilder(
         builder: (BuildContext c, BoxConstraints cons) {
+          _lastAvailable = cons.maxWidth;
           // 外部给了宽度就照用（与列表行共用），否则自己按可用宽度解算
-          final List<double> widths = forcedWidths ??
+          final List<double> widths = widget.forcedWidths ??
               MoTableLayout.resolve(
-                columns: columns,
+                columns: widget.columns,
                 available: cons.maxWidth,
-                overrides: overrides,
+                overrides: widget.overrides,
               ).widths;
-          return Row(
-            children: <Widget>[
-              for (int i = 0; i < columns.length; i++)
-                SizedBox(
-                  width: i < widths.length ? widths[i] : 0,
-                  child: _cell(c, columns[i], t,
-                      i < widths.length ? widths[i] : 0, i),
-                ),
-            ],
+          return ClipRect(
+            child: Row(
+              children: <Widget>[
+                for (int i = 0; i < widget.columns.length; i++)
+                  SizedBox(
+                    width: i < widths.length ? widths[i] : 0,
+                    child: _cell(c, widget.columns[i], t,
+                        i < widths.length ? widths[i] : 0, i, widths),
+                  ),
+              ],
+            ),
           );
         },
       ),
@@ -235,24 +306,39 @@ class MoTableHeader extends StatelessWidget {
   }
 
   Widget _cell(BuildContext ctx, MoTableColumn c, f.FluentThemeData t,
-      double width, int index) {
-    final bool active = sortKey == c.key && c.key >= 0;
+      double width, int index, List<double> allWidths) {
+    final bool active = widget.sortKey == c.key && c.key >= 0;
     final bool canSort = c.key >= 0;
     final Color color =
         active ? t.accentColor : (t.typography.caption?.color ?? Colors.grey);
+    // 分界线颜色：按「表头底色是深还是浅」直接算，保证对比度够。
+    //
+    // **为什么不直接用 `t.inactiveColor`**：那是 fluent 的「非活动描边」色，
+    // 本身已经很淡，再乘透明度就更看不见——用户 2026-11-30 反馈「分界线
+    // 很难找到」。这里改成：深色底用亮线、浅色底用暗线，对比度固定。
+    final Color base = t.micaBackgroundColor;
+    final bool darkBg =
+        ThemeData.estimateBrightnessForColor(base) == Brightness.dark;
+    final Color divider =
+        darkBg ? Colors.white.withValues(alpha: 0.22) : Colors.black.withValues(alpha: 0.18);
+    final bool isLast = index >= widget.columns.length - 1;
     return Stack(
       children: <Widget>[
         MouseRegion(
           cursor: canSort ? SystemMouseCursors.click : SystemMouseCursors.basic,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: canSort ? () => onSort(c.key) : null,
+            onTap: canSort ? () => widget.onSort(c.key) : null,
             // 右键表头 = 列显隐菜单（只在这一列上响应，避免整条表头都弹）
-            onSecondaryTapUp: onToggleColumn == null
+            onSecondaryTapUp: widget.onToggleColumn == null
                 ? null
                 : (TapUpDetails d) => _showColumnMenu(ctx, d, c),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
+              // 右侧留 1px 给分界线，文字区不再贴到线边上
+              padding: EdgeInsets.only(
+                left: 8,
+                right: isLast ? 8 : 9,
+              ),
               alignment: switch (c.align) {
                 TextAlign.center => Alignment.center,
                 TextAlign.right || TextAlign.end => Alignment.centerRight,
@@ -278,7 +364,7 @@ class MoTableHeader extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.only(left: 3),
                       child: Icon(
-                        desc ? Icons.arrow_downward : Icons.arrow_upward,
+                        widget.desc ? Icons.arrow_downward : Icons.arrow_upward,
                         size: 11,
                         color: color,
                       ),
@@ -288,35 +374,92 @@ class MoTableHeader extends StatelessWidget {
             ),
           ),
         ),
-        // 拖拽热区：贴在本列右缘，宽 5dp。最后列不放（右边没有下一列，
-        // 拖它只会让总宽溢出）。
-        if (onResize != null && index < columns.length - 1)
+        // 列分界线（0.3.20）：1px 竖线，画在每列右缘（最后一列不画）。
+        //
+        // **为什么必须画**：0.3.19 只在表头底部有一条横线，列与列之间
+        // 什么都没有，用户反馈「分界线很难找到」。Windows 资源管理器的
+        // 表头每列之间都有竖线，这是用户判断「哪里能拖」的唯一线索。
+        if (!isLast)
+          Positioned(
+            top: 6,
+            bottom: 6,
+            right: 0,
+            width: 1,
+            child: IgnorePointer(
+              // key 供测试断言「每列之间确实画了分界线」用（见
+              // test/app/mo_table_layout_test.dart）
+              key: ValueKey<String>('col-divider-${c.key}'),
+              child: Container(color: divider),
+            ),
+          ),
+        // 拖拽热区：贴在本列右缘，宽 7dp（0.3.19 是 5dp，用户反馈难抓）。
+        // 热区比线宽得多，鼠标容易命中；线本身仍只有 1px。
+        // 最后一列不放（右边没有下一列，拖它只会让总宽溢出）。
+        if (widget.onResize != null && !isLast)
           Positioned(
             top: 0,
             bottom: 0,
             right: 0,
-            width: 5,
+            width: 7,
             child: _ResizeHandle(
-              onDrag: (double dx) {
-                // 最小宽度兜底：拖到比 minWidth 还小就不再变（否则拖成 0
-                // 之后列名完全看不见，用户没法再拖回来）
-                final double next = width + dx;
-                if (next < c.minWidth) {
-                  onResize!(c.key, c.minWidth);
-                } else {
-                  onResize!(c.key, next);
-                }
-              },
+              onDrag: (double dx) => _dragSplit(index, dx),
+              onDragStart: _endDrag,
+              onDragEnd: _endDrag,
             ),
           ),
       ],
     );
   }
 
+  /// 拖动第 [index] 列右缘 [dx] 像素：本列增减，**右邻列反向补偿**。
+  ///
+  /// 这是 Windows 资源管理器的行为：拖「标题」的右缘，「标题」变宽多少，
+  /// 「歌手」就变窄多少，其余列纹丝不动。
+  ///
+  /// 两端都有 minWidth 兜底：任一方触底就停在边界，不做「吃掉对方」的处理，
+  /// 否则一列会被拖到 0 宽、用户没法再拖回来。
+  void _dragSplit(int index, double dx) {
+    final void Function(int, double)? cb = widget.onResize;
+    if (cb == null) return;
+    if (index + 1 >= widget.columns.length) return;
+
+    // 首帧建立快照与基准
+    if (_dragSnapshot == null) {
+      _dragSnapshot = snapshotWidths();
+      final int lk = widget.columns[index].key;
+      final int rk = widget.columns[index + 1].key;
+      _dragBaseLeft = _dragSnapshot![lk] ?? 0;
+      _dragBaseRight = _dragSnapshot![rk] ?? 0;
+      _dragAccum = 0;
+      if (_dragBaseLeft <= 0 || _dragBaseRight <= 0) return;
+    }
+
+    _dragAccum += dx;
+
+    final double leftMin = widget.columns[index].minWidth;
+    final double rightMin = widget.columns[index + 1].minWidth;
+    // 累计位移夹在「本列不能被拖窄到 minWidth 以下」与
+    // 「右邻列不能被拖窄到 minWidth 以下」之间
+    final double lo = leftMin - _dragBaseLeft; // 最大可负（变窄）
+    final double hi = _dragBaseRight - rightMin; // 最大可正（变宽）
+    double d = _dragAccum;
+    if (d < lo) d = lo;
+    if (d > hi) d = hi;
+
+    cb(widget.columns[index].key, _dragBaseLeft + d);
+    cb(widget.columns[index + 1].key, _dragBaseRight - d);
+  }
+
+  /// 拖拽结束：清空快照，下次拖拽重新取基准。
+  void _endDrag() {
+    _dragSnapshot = null;
+    _dragAccum = 0;
+  }
+
   /// 右键表头：勾选显示哪些列。
   Future<void> _showColumnMenu(
       BuildContext ctx, TapUpDetails d, MoTableColumn tapped) async {
-    final void Function(int)? toggle = onToggleColumn;
+    final void Function(int)? toggle = widget.onToggleColumn;
     if (toggle == null) return;
     final RenderBox overlay =
         Overlay.of(ctx).context.findRenderObject() as RenderBox;
@@ -330,9 +473,9 @@ class MoTableHeader extends StatelessWidget {
         // 用 CheckedPopupMenuItem：勾选状态就是「这一列现在显示着」
         for (final MoTableColumn c in _allColumns)
           CheckedPopupMenuItem<void>(
-            checked: !hiddenKeys.contains(c.key),
+            checked: !widget.hiddenKeys.contains(c.key),
             // 至少留一列：最后一列不允许取消，否则整张表空了没法恢复
-            enabled: !hiddenKeys.contains(c.key) || _visibleCount > 1,
+            enabled: !widget.hiddenKeys.contains(c.key) || _visibleCount > 1,
             onTap: () => toggle(c.key),
             child: Text(c.label, style: const TextStyle(fontSize: 13)),
           ),
@@ -341,33 +484,72 @@ class MoTableHeader extends StatelessWidget {
   }
 
   /// 菜单里要列出**全部**列（含被隐藏的），否则隐藏后勾不回来。
-  List<MoTableColumn> get _allColumns => allColumns ?? columns;
+  List<MoTableColumn> get _allColumns => widget.allColumns ?? widget.columns;
 
-  int get _visibleCount => columns.length;
+  int get _visibleCount => widget.columns.length;
 }
 
 /// 列宽拖拽热区。
 ///
 /// 用 [GestureDetector] 的 `onHorizontalDragUpdate` 而不是 `MouseRegion` +
 /// 监听原生消息：拖拽期间的指针捕获由框架管，拖出热区也不会中断。
-class _ResizeHandle extends StatelessWidget {
-  const _ResizeHandle({required this.onDrag});
+///
+/// 0.3.20：新增 `onDragStart` / `onDragEnd`。拖拽开始时要把当时的全列宽度
+/// 固化成快照，否则「只写被拖的那一列」会导致其余列按 flex 重分（用户反馈
+/// 「拖一列，别的列也在变」）。
+class _ResizeHandle extends StatefulWidget {
+  const _ResizeHandle({
+    required this.onDrag,
+    this.onDragStart,
+    this.onDragEnd,
+  });
 
   /// 每次移动的水平增量（像素）。
   final void Function(double dx) onDrag;
+
+  /// 拖拽开始（用于固化宽度快照）。
+  final VoidCallback? onDragStart;
+
+  /// 拖拽结束（用于清空快照）。
+  final VoidCallback? onDragEnd;
+
+  @override
+  State<_ResizeHandle> createState() => _ResizeHandleState();
+}
+
+class _ResizeHandleState extends State<_ResizeHandle> {
+  bool _hover = false;
 
   @override
   Widget build(BuildContext context) {
     return MouseRegion(
       cursor: SystemMouseCursors.resizeColumn,
+      // 悬停时把分界线点亮：用户需要知道「这里能拖」。
+      // 只改颜色不改宽度，避免鼠标一经过表头就抖动。
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onHorizontalDragUpdate: (DragUpdateDetails d) => onDrag(d.delta.dx),
-        child: Center(
-          child: Container(
-            width: 1,
-            color: Colors.transparent,
-          ),
+        onHorizontalDragStart: (_) => widget.onDragStart?.call(),
+        onHorizontalDragUpdate: (DragUpdateDetails d) => widget.onDrag(d.delta.dx),
+        onHorizontalDragEnd: (_) => widget.onDragEnd?.call(),
+        onHorizontalDragCancel: () => widget.onDragEnd?.call(),
+        child: Stack(
+          children: <Widget>[
+            // 悬停高亮：一条 2px 的强调色竖线，盖在 1px 分界线上
+            if (_hover)
+              Positioned(
+                top: 4,
+                bottom: 4,
+                right: 0,
+                width: 2,
+                child: IgnorePointer(
+                  child: Container(
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -385,6 +567,7 @@ class MoTableCell extends StatelessWidget {
     this.align = TextAlign.start,
     this.color,
     this.bold = false,
+    this.showRightDivider = true,
   });
 
   final String text;
@@ -395,32 +578,59 @@ class MoTableCell extends StatelessWidget {
   final Color? color;
   final bool bold;
 
+  /// 是否在本单元格右缘画一条竖线（与表头的分界线对齐）。
+  ///
+  /// **为什么数据行也要画**：只画表头那 30dp 高的线，往下几十行又变成
+  /// 一片没有分隔的色块，用户还是分不清「这一列到哪结束」。整列贯通才
+  /// 像一张表。最后一列传 false（右边没有下一列）。
+  ///
+  /// 颜色比表头那条更淡：数据行重复几十次，太深会显得脏。
+  final bool showRightDivider;
+
   @override
   Widget build(BuildContext context) {
+    final Color base =
+        f.FluentTheme.maybeOf(context)?.micaBackgroundColor ?? Colors.white;
+    final bool darkBg =
+        ThemeData.estimateBrightnessForColor(base) == Brightness.dark;
+    final Color line = darkBg
+        ? Colors.white.withValues(alpha: 0.08)
+        : Colors.black.withValues(alpha: 0.07);
     return SizedBox(
       width: width,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: Align(
-          alignment: switch (align) {
-            TextAlign.center => Alignment.center,
-            TextAlign.right || TextAlign.end => Alignment.centerRight,
-            _ => Alignment.centerLeft,
-          },
-          child: Text(
-            text,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: bold ? FontWeight.w500 : FontWeight.w400,
-              color: color ??
-                  f.FluentTheme.maybeOf(context)?.typography.body?.color ??
-                  Colors.black87,
-              decoration: TextDecoration.none,
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Padding(
+              // 右侧 9（与表头一致：8 内容 + 1 留给线）
+              padding: EdgeInsets.only(left: 8, right: showRightDivider ? 9 : 8),
+              child: Align(
+                alignment: switch (align) {
+                  TextAlign.center => Alignment.center,
+                  TextAlign.right || TextAlign.end => Alignment.centerRight,
+                  _ => Alignment.centerLeft,
+                },
+                child: Text(
+                  text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: bold ? FontWeight.w500 : FontWeight.w400,
+                    color: color ??
+                        f.FluentTheme.maybeOf(context)
+                            ?.typography
+                            .body
+                            ?.color ??
+                        Colors.black87,
+                    decoration: TextDecoration.none,
+                  ),
+                ),
+              ),
             ),
           ),
-        ),
+          if (showRightDivider) Container(width: 1, color: line),
+        ],
       ),
     );
   }
