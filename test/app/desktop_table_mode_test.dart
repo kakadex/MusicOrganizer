@@ -145,6 +145,84 @@ void main() {
     expect(find.text('示例歌手 · 示例专辑'), findsWidgets,
         reason: '关闭表格应回到「歌手 · 专辑」两行渲染');
   });
+
+  // ───────────────────────────────────────────────────────────────────
+  // 桌面端单击一行**不得**弹出详情窗口。
+  //
+  // 用户 2026-11-30 实测反馈：「桌面版单击不应该出现这个窗口」。
+  // 桌面语义是「单击选中、双击打开」，单击就弹窗会抢掉双击的手势。
+  //
+  // 断言方式：点一行后表格仍在、且**没有**出现详情面板里的专属内容。
+  // 详情面板的特征是出现「归类到歌手目录」按钮（只有详情里有）。
+  // ───────────────────────────────────────────────────────────────────
+  testWidgets('桌面端单击一行：只选中，不弹详情窗口', (WidgetTester tester) async {
+    seed(Repo.instance);
+    await pumpTable(tester);
+
+    // 点第一行（列表里的「示例歌名」）
+    await tester.tap(find.text('示例歌名').first);
+    // **必须等过双击判定窗口**：InkWell 挂了 onDoubleTap 时，单击回调
+    // 要等 kDoubleTapTimeout(300ms) 才由系统确认。早查会误判为「没弹窗」，
+    // 那是假绿——实测过：tap 后立即查命中 0，等 500ms 后命中 1。
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+
+    // 详情窗口里的专属按钮不该出现
+    expect(find.text('归类到歌手目录'), findsNothing,
+        reason: '单击不应弹出详情窗口——那是手机端语义，桌面上会抢掉双击');
+    // 表格仍在（没被弹窗遮掉）
+    expect(find.text('修改时间'), findsOneWidget,
+        reason: '单击后表头应仍在，说明没有打开全屏/模态的详情页');
+  });
+
+  // ───────────────────────────────────────────────────────────────────
+  // 单击必须**立刻**响应，不能等 300ms 的双击判定窗口。
+  //
+  // 守的是手感：InkWell 同挂 onTap + onDoubleTap 时 onTap 被延迟
+  // kDoubleTapTimeout(300ms)。实测过：tap 后立即与 +100ms 都不触发，
+  // +350ms 才触发。桌面上「单击=选中」若沿用 onTap 就是肉眼可见的迟钝，
+  // 所以改走 Listener.onPointerDown（不参与手势竞技场，零延迟）。
+  //
+  // 断言方式：监听页面上是否出现过「选中态」。用 SongRow 的 selected 传参
+  // 做观测点最直接——但它是内部状态，这里改用**行为等价**的观测：
+  // onPointerDown 一旦触发就会 setState，于是下一次 pump 必定重绘。
+  // 因此断言「30ms 内已经发生过一次重建」即可区分两条路径。
+  // ───────────────────────────────────────────────────────────────────
+  testWidgets('桌面端单击：行在 30ms 内就进入选中态（不被双击判定拖慢）',
+      (WidgetTester tester) async {
+    seed(Repo.instance);
+    await pumpTable(tester);
+
+    // 点之前：该行不是选中态（没有复选框、背景无强调色）
+    final Finder rowText = find.text('示例歌名').first;
+
+    await tester.tap(rowText);
+    // 只等 30ms —— 远小于 300ms 的双击窗口。
+    // 走 onPointerDown 时这一帧就已 setState；走 onTap 时要等到 300ms 后。
+    await tester.pump(const Duration(milliseconds: 30));
+
+    // 选中态的表现：SongRow 收到 selected=true 时背景用 soft 色。
+    // 用 Container 的 decoration 颜色判定，比找复选框稳（复选框只在多选态出现）。
+    final Iterable<Widget> containers = tester.widgetList<Widget>(
+      find.ancestor(of: rowText, matching: find.byType(Container)),
+    );
+    bool hasSelectedBg = false;
+    for (final Widget w in containers) {
+      if (w is Container) {
+        final Decoration? d = w.decoration;
+        if (d is BoxDecoration && d.color != null) hasSelectedBg = true;
+      }
+    }
+    expect(hasSelectedBg, isTrue,
+        reason: '30ms 内该行应已有选中背景（onPointerDown 零延迟）；'
+            '若为 false 说明还走的是延迟 300ms 的 onTap');
+
+    // 收尾：把双击判定的 300ms 定时器跑完，否则测试结束时报
+    // 「A Timer is still pending even after the widget tree was disposed」。
+    // 这是 InkWell 挂了 onDoubleTap 的固有行为，与被测逻辑无关。
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+  });
 }
 
 class _MemStore implements FileStore {

@@ -1591,7 +1591,20 @@ class _LibraryPageState extends State<LibraryPage> {
           _current = rowIndex;
           _onRowTapDesktop(e, rowIndex, ctrl: ctrl, shift: shift);
         },
-        onPhoneTap: () {
+        // 桌面端「按下即选中」：InkWell 的 onTap 会被双击判定延迟 300ms
+        // （实测：0ms/100ms 都不触发，350ms 才触发），点一行要等三分之一秒
+        // 才高亮，手感明显迟钝。Listener 不参与手势竞技场，按下瞬间就响应。
+        //
+        // 只处理「不按修饰键」的普通左键：带 Ctrl/Shift 时交给 onDesktopTap，
+        // 否则会在多选状态下先清掉用户已经选好的一片。
+        onPointerDown: Repo.isDesktop
+            ? () {
+                final HardwareKeyboard kb = HardwareKeyboard.instance;
+                if (kb.isControlPressed || kb.isShiftPressed) return;
+                _current = rowIndex;
+                _selectOnly(e, rowIndex);
+              }
+            : null,        onPhoneTap: () {
           if (_selectMode) {
             _toggleSelect(e);
           } else {
@@ -1625,8 +1638,26 @@ class _LibraryPageState extends State<LibraryPage> {
     );
   }
 
-  /// 桌面端行点击（0.3.7）：普通点击 = 进详情；Ctrl+点击 = 切换选中（自动进
-  /// 多选态）；Shift+点击 = 从锚点行到本行范围全选。锚点随每次点击更新。
+  /// 桌面端行点击：普通点击 = **只选中**，Ctrl+点击 = 切换选中（自动进
+  /// 多选态），Shift+点击 = 从锚点行到本行范围全选。锚点随每次点击更新。
+  ///
+  /// **普通单击不弹详情窗口**（2026-11-30 用户实测反馈：「桌面版单击不应该
+  /// 出现这个窗口」）。这是 Windows 的通用语义——
+  ///
+  /// | 操作 | Windows 资源管理器 | 本应用 |
+  /// |---|---|---|
+  /// | 单击 | 选中这一行 | 选中 + 移动键盘光标 |
+  /// | 双击 | 打开 / 播放 | 播放（[onDoubleTap] → [_playEntry]） |
+  /// | 右键 | 上下文菜单 | 十项菜单 |
+  /// | Enter | 打开 | `_openCurrent` → 编辑器 |
+  /// | F2 | 重命名 | 按标签改名 |
+  /// | Del | 删除 | 移出曲库（带确认） |
+  ///
+  /// 以前这里单击直接 `_showDetail(e)`，是**手机端的语义**（手机上单击
+  /// 即"进入"）。搬到桌面后有两个坏处：① 和双击播放抢手势，单击就弹窗
+  /// 让双击几乎没法用；② 桌面上想"先选一行看看"却被弹窗挡住。
+  ///
+  /// 详情窗口仍在，唯一入口是**右键 →「查看详情」**（见 [_showRowContextMenu]）。
   void _onRowTapDesktop(Entry e, int index, {required bool ctrl, required bool shift}) {
     if (ctrl) {
       setState(() {
@@ -1647,8 +1678,31 @@ class _LibraryPageState extends State<LibraryPage> {
       });
       return;
     }
-    _lastTapIndex = index;
-    _showDetail(e);
+    // 普通单击：只定位「当前项」并选中它。
+    //
+    // 选中它而不是什么都不做，是为了和 Windows 资源管理器一致：
+    // 单击一行，那一行就高亮；按 F2 / Delete 时作用的就是它。
+    _selectOnly(e, index);
+  }
+
+  /// 「单选这一行」：清掉其它选中，把当前项定位到它。
+  ///
+  /// 抽出来是因为有**两条入口**都要它：
+  /// - [onPointerDown]（按下瞬间，绕过 300ms 双击判定）
+  /// - [_onRowTapDesktop] 的普通单击分支（不带修饰键）
+  ///
+  /// 两条都调同一个实现，避免某一处改了、另一处忘改。
+  ///
+  /// **不置 `_selectMode`**：多选态只由 Ctrl/Shift 或长按进入。若在此处置
+  /// true，行首会冒出复选框、底部弹出批量操作条——那是多选语义，不是单击。
+  void _selectOnly(Entry e, int index) {
+    setState(() {
+      _lastTapIndex = index;
+      _selected
+        ..clear()
+        ..add(e.docId);
+      _selectMode = false;
+    });
   }
 
   /// 桌面端右键菜单（0.3.19 扩到 10 项，分三组）。
@@ -2187,6 +2241,7 @@ class _CoverRow extends StatefulWidget {
     required this.selectMode,
     required this.onPhoneTap,
     this.onDesktopTap,
+    this.onPointerDown,
     required this.onLongPress,
     this.onSecondaryTapUp,
     this.onDoubleTap,
@@ -2206,6 +2261,10 @@ class _CoverRow extends StatefulWidget {
   final VoidCallback onPhoneTap;
   /// 桌面端点击（0.3.7）：回调带 Ctrl/Shift 修饰键状态；null = 走手机路径。
   final void Function(bool ctrl, bool shift)? onDesktopTap;
+
+  /// 桌面端「指针按下」（绕过双击判定的 300ms 延迟，见 `SongRow.onPointerDown`）。
+  /// null = 不启用（手机端）。
+  final VoidCallback? onPointerDown;
   final VoidCallback onLongPress;
   /// 右键弹菜单（桌面端）；null = 无此行为（手机端）。
   final void Function(TapUpDetails details)? onSecondaryTapUp;
@@ -2361,6 +2420,7 @@ class _CoverRowState extends State<_CoverRow> {
               HardwareKeyboard.instance.isShiftPressed)
           : widget.onPhoneTap,
       onLongPress: widget.onLongPress,
+      onPointerDown: widget.onPointerDown,
       onSecondaryTapUp: widget.onSecondaryTapUp,
       onDoubleTap: widget.onDoubleTap,
       compact: widget.compact,

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:flutter/material.dart';
 
 import '../core/log/log.dart';
@@ -498,6 +499,7 @@ class SongRow extends StatelessWidget {
     this.cover,
     this.trailing,
     this.onTap,
+    this.onPointerDown,
     this.onLongPress,
     this.selected = false,
     this.selectionMode = false,
@@ -520,6 +522,31 @@ class SongRow extends StatelessWidget {
   final Uint8List? cover;
   final Widget? trailing;
   final VoidCallback? onTap;
+
+  /// 指针按下（**不受双击判定延迟影响**）。
+  ///
+  /// ## 为什么需要它（2026-11-30 实测）
+  ///
+  /// `InkWell` 同时挂 `onTap` 与 `onDoubleTap` 时，Flutter 必须等
+  /// `kDoubleTapTimeout`（**300ms**）过了才能确定「这是单击、不是双击的第一下」，
+  /// 所以 `onTap` 乃至 `onTapUp` 都会被**延迟 300ms** 才触发。实测数据：
+  ///
+  /// | 时刻 | onTap 是否已触发 |
+  /// |---|---|
+  /// | tap 后立即 | 否 |
+  /// | +100ms | 否 |
+  /// | **+350ms** | **是** |
+  ///
+  /// 桌面端把「单击 = 选中」后，这 300ms 变成肉眼可见的迟钝：点一行要等
+  /// 三分之一秒才高亮。
+  ///
+  /// `Listener` **不参与手势竞技场**，`onPointerDown` 在按下瞬间就回调，
+  /// 实测零延迟，且不影响 `onDoubleTap` 正常识别（双击时它触发 2 次，
+  /// 但「选中同一行」是幂等操作，无副作用）。
+  ///
+  /// 手机端不传，行为不变。
+  final VoidCallback? onPointerDown;
+
   final VoidCallback? onLongPress;
   final bool selected;
   final bool selectionMode;
@@ -556,7 +583,9 @@ class SongRow extends StatelessWidget {
       textScale: ts,
       selectionMode: selectionMode,
     );
-    return InkWell(
+    // 桌面端「单击立即选中」要绕过双击判定的 300ms 延迟（见 [onPointerDown]）。
+    // Listener 不参与手势竞技场，所以包在 InkWell 外面不会抢掉它的双击。
+    final Widget ink = InkWell(
       onTap: onTap,
       onLongPress: onLongPress,
       onDoubleTap: onDoubleTap,
@@ -630,6 +659,21 @@ class SongRow extends StatelessWidget {
           ],
         ),
       ),
+    );
+    // 桌面端：按下即选中，不等双击判定。
+    // 不传 onPointerDown（手机端）时原样返回，渲染路径一个字没变。
+    if (onPointerDown == null) return ink;
+    return Listener(
+      onPointerDown: (PointerDownEvent e) {
+        // **只认主键（左键）**。右键也会触发 onPointerDown，若在这里 setState，
+        // 整个行会重建、InkWell 的手势识别器被换掉，紧接着的右键 TapUp 就
+        // 落不到原来的对象上——表现为「右键菜单弹不出来」（实测踩到：
+        // 上下文菜单用例 0 个「播放」）。触摸（PointerDeviceKind.touch）
+        // 没有 buttons 概念，按位数判断即可。
+        if (e.buttons != kPrimaryButton) return;
+        onPointerDown!();
+      },
+      child: ink,
     );
   }
 }

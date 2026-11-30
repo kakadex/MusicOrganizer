@@ -420,20 +420,28 @@ void main() {
           reason: '详情面板的按钮文案是「编辑标签」（无省略号）');
     });
 
-    testWidgets('普通单击仍进详情（桌面端默认行为不变）',
+    // 2026-11-30 用户实测改为 Windows 语义：**单击只选中，不弹详情**。
+    //
+    // 原用例名是「普通单击仍进详情（桌面端默认行为不变）」，断言的正是
+    // 被用户否掉的行为。桌面软件里单击=选中、双击=打开是通则；单击就弹
+    // 窗会抢掉双击手势，也让「先选一行看看」做不到。
+    //
+    // 详情窗口的入口改为**右键 →「查看详情」**（上面的用例已覆盖）。
+    testWidgets('普通单击只选中，不弹详情（Windows 语义）',
         (WidgetTester tester) async {
       final Repo repo = Repo.instance;
       repo.resetForTest();
       seed(repo);
       await pumpPage(tester);
 
-      // 详情面板的编辑按钮文案是「编辑标签」。断言面板出现用它。
-      // 【必须 pump 400ms】：单击在注册了 onDoubleTap 的 InkWell 上要等
-      // 双击超时才触发（见本 group 头部说明），pumpAndSettle 不够。
       await tester.tap(find.text('示例歌名').first);
+      // 等过双击判定窗口：即便单击不再弹窗，InkWell 仍会等 300ms
+      // 才把 onTap 判定为「单击」。不等就会误判成「没弹窗」= 假绿。
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pumpAndSettle();
-      expect(find.text('编辑标签'), findsOneWidget, reason: '单击应弹详情');
+
+      expect(find.text('编辑标签'), findsNothing,
+          reason: '单击不应弹出详情——桌面语义是单击选中、双击打开');
     });
   });
 
