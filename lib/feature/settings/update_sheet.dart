@@ -22,13 +22,8 @@ class UpdateSheet extends StatefulWidget {
   const UpdateSheet({super.key});
 
   static Future<void> show(BuildContext context) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: MoKit.bg(context),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
+    return showMoModal<void>(
+      context,
       builder: (BuildContext ctx) => const UpdateSheet(),
     );
   }

@@ -85,13 +85,8 @@ Future<void> runMediaImport(BuildContext context) async {
     if (skippedInLibrary > 0) '$skippedInLibrary 首已在曲库目录里',
     if (skippedKnown > 0) '$skippedKnown 首已导入过',
   ].join('，');
-  await showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: MoKit.bg(context),
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
+  await showMoModal<void>(
+    context,
     builder: (BuildContext ctx) =>
         _PickList(tracks: tracks, skipNote: skipNote),
   );

@@ -36,13 +36,8 @@ Future<void> runLyricsTool(BuildContext context, List<VFile> files) async {
     moSnack(context, '这首还没有歌词');
     return;
   }
-  await showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: MoKit.bg(context),
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
+  await showMoModal<void>(
+    context,
     builder: (BuildContext ctx) =>
         _ToolSheet(store: store, file: file, source: text),
   );

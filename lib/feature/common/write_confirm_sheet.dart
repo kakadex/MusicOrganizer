@@ -31,13 +31,8 @@ abstract final class WriteConfirmSheet {
     String verb = '写入',
     bool expandAll = false,
   }) {
-    return showModalBottomSheet<List<WriteTarget>>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: MoKit.bg(context),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
+    return showMoModal<List<WriteTarget>>(
+      context,
       builder: (BuildContext ctx) => _Body(
         title: title,
         targets: targets,

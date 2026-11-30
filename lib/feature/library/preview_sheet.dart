@@ -20,13 +20,8 @@ class PreviewSheet extends StatelessWidget {
 
   /// 弹出预览；返回值 = 是否写入过。
   static Future<bool?> show(BuildContext context, List<FilePlan> plans) {
-    return showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: MoKit.bg(context),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
+    return showMoModal<bool>(
+      context,
       builder: (BuildContext ctx) => _PreviewBody(plans: plans),
     );
   }

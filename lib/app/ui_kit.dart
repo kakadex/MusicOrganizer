@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../core/log/log.dart';
 import '../core/model/task_control.dart';
 import '../core/task/task_center.dart';
+import 'repo.dart';
 import 'theme/mo_colors.dart';
 import 'theme/palette.dart';
 
@@ -762,6 +763,7 @@ class MoSheetScaffold extends StatelessWidget {
     this.actionLabel,
     this.onAction,
     this.maxHeightFactor = 0.9,
+    this.showGrabber = true,
   });
 
   final String title;
@@ -773,6 +775,12 @@ class MoSheetScaffold extends StatelessWidget {
   final VoidCallback? onAction;
   final double maxHeightFactor;
 
+  /// 顶部那条「下拉条」是否显示。
+  ///
+  /// 它提示「这个面板可以往下拖走」，是手机手势的产物。桌面对话框不能拖，
+  /// 画着会误导用户去拖一个拖不动的东西，所以 [showMoDialog] 传 false。
+  final bool showGrabber;
+
   @override
   Widget build(BuildContext context) {
     return SafeArea(
@@ -783,13 +791,17 @@ class MoSheetScaffold extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Container(
-              width: 36,
-              height: 4,
-              margin: const EdgeInsets.only(top: 10, bottom: 8),
-              decoration: BoxDecoration(
-                  color: MoKit.line(context), borderRadius: BorderRadius.circular(2)),
-            ),
+            if (showGrabber)
+              Container(
+                width: 36,
+                height: 4,
+                margin: const EdgeInsets.only(top: 10, bottom: 8),
+                decoration: BoxDecoration(
+                    color: MoKit.line(context),
+                    borderRadius: BorderRadius.circular(2)),
+              )
+            else
+              const SizedBox(height: 8),
             Padding(
               padding: const EdgeInsets.fromLTRB(MoKit.pagePad, 4, MoKit.pagePad, 8),
               child: Row(
@@ -831,9 +843,59 @@ class MoSheetScaffold extends StatelessWidget {
   }
 }
 
+/// 底部抽屉 / 桌面对话框的**统一出口（最底层原语）**。
+///
+/// 全仓所有「从窗口下方升起的面板」都必须走这里。**不要在业务代码里直接调
+/// `showModalBottomSheet`**——那样会绕过平台分叉，桌面端又变回手机抽屉。
+/// 自定义 body（不是 `title + children` 那种）就传 [builder]。
+///
+/// 两种外壳的外形差异全部收敛在这里：
+/// - 桌面：窗口中央的模态卡片（可点遮罩关闭、Esc 关闭），宽度上限 [maxWidth]
+/// - 手机：从底部升起的抽屉（可下滑关闭），顶部画下拉条
+Future<T?> showMoModal<T>(
+  BuildContext context, {
+  required WidgetBuilder builder,
+  double maxWidth = moDialogMaxWidth,
+}) {
+  if (sheetAsDialog) {
+    return showDialog<T>(
+      context: context,
+      builder: (BuildContext ctx) => Dialog(
+        backgroundColor: MoKit.bg(ctx),
+        surfaceTintColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(24),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(MoKit.radiusCard),
+        ),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: maxWidth,
+            maxHeight: MediaQuery.of(ctx).size.height * 0.82,
+          ),
+          child: builder(ctx),
+        ),
+      ),
+    );
+  }
+  return showModalBottomSheet<T>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: MoKit.bg(context),
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+    ),
+    builder: builder,
+  );
+}
+
 /// 底部面板（统一圆角与拖拽条）。
 ///
 /// 需要固定确认按钮时传 [footer]；它会被放在滚动区外，条目再多也点得到。
+///
+/// **平台分叉（0.3.20 / P2）**：桌面端不开底部抽屉，改成窗口中央的模态对话框
+/// ——抽屉是手机的手势产物（从底部上滑、下拉关掉），鼠标用户既不容易发现
+/// 它从哪来，也不习惯被遮住半屏。分叉在 [showMoModal] 里，判断走
+/// [sheetAsDialog]，它可被测试覆盖。
 Future<T?> showMoSheet<T>(
   BuildContext context, {
   required String title,
@@ -842,13 +904,8 @@ Future<T?> showMoSheet<T>(
   String? actionLabel,
   VoidCallback? onAction,
 }) {
-  return showModalBottomSheet<T>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: MoKit.bg(context),
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
+  return showMoModal<T>(
+    context,
     builder: (BuildContext ctx) => MoSheetScaffold(
       title: title,
       content: children,
@@ -856,6 +913,51 @@ Future<T?> showMoSheet<T>(
       actionLabel: actionLabel,
       onAction: onAction,
       maxHeightFactor: 0.82,
+      showGrabber: !sheetAsDialog,
+    ),
+  );
+}
+
+/// [showMoSheet] / [showMoModal] 是否走桌面对话框分支。
+///
+/// 可在测试里覆盖：widget 测试跑在桌面宿主上，`Repo.isDesktop` 恒为 true，
+/// 想验手机那条分支就必须能关掉它（同 `LibraryPage.tableModeOverride` 的口径）。
+bool? sheetAsDialogOverride;
+
+/// 当前是否把底部面板渲染成桌面对话框。
+bool get sheetAsDialog => sheetAsDialogOverride ?? Repo.isDesktop;
+
+/// 桌面对话框的默认最大宽度。
+///
+/// 560 是实测取值：表格六列加起来约 620dp，560 能让「确认写入 203 首」这类
+/// 列表在一屏里排得下 4 列，同时不至于在 1920 宽的窗口里横成一条线。
+const double moDialogMaxWidth = 560;
+
+/// 桌面对话框（`title + children + footer` 形态的便捷写法）。
+///
+/// 与 [MoSheetScaffold] 共用同一套契约，只是外壳换成居中卡片。
+/// **不要套 `IntrinsicHeight`**：内容用的是 `ListView`，它没有固有高度，套上会
+/// 直接 `RenderFlex does not support returning intrinsic dimensions` 断言崩掉
+/// （已实测）。`ConstrainedBox` 的 maxHeight 足够让短内容自适应、长内容被截住。
+Future<T?> showMoDialog<T>(
+  BuildContext context, {
+  required String title,
+  required List<Widget> children,
+  Widget? footer,
+  String? actionLabel,
+  VoidCallback? onAction,
+  double maxWidth = moDialogMaxWidth,
+}) {
+  return showMoModal<T>(
+    context,
+    maxWidth: maxWidth,
+    builder: (BuildContext ctx) => MoSheetScaffold(
+      title: title,
+      content: children,
+      footer: footer,
+      actionLabel: actionLabel,
+      onAction: onAction,
+      showGrabber: false,
     ),
   );
 }

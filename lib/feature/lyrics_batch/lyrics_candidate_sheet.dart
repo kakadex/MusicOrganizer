@@ -19,13 +19,8 @@ class LyricCandidateSheet extends StatefulWidget {
 
   static Future<LyricChoice?> show(
       BuildContext context, List<LyricChoice> candidates) {
-    return showModalBottomSheet<LyricChoice>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: MoKit.bg(context),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
+    return showMoModal<LyricChoice>(
+      context,
       builder: (BuildContext ctx) =>
           LyricCandidateSheet(candidates: candidates),
     );

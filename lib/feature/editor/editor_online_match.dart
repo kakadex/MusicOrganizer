@@ -40,13 +40,8 @@ Future<Map<String, String>?> showOnlineMatch(
     moSnack(context, '没有查到候选');
     return null;
   }
-  return showModalBottomSheet<Map<String, String>>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: MoKit.bg(context),
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
+  return showMoModal<Map<String, String>>(
+    context,
     builder: (BuildContext ctx) {
       return _MatchSheet(candidates: agg.candidates);
     },

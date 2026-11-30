@@ -46,13 +46,8 @@ Future<Uint8List?> pickOnlineCover(
     moSnack(context, '候选里没有带封面的条目');
     return null;
   }
-  return showModalBottomSheet<Uint8List>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: MoKit.bg(context),
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
+  return showMoModal<Uint8List>(
+    context,
     builder: (BuildContext ctx) => _CoverSheet(candidates: withCover),
   );
 }
