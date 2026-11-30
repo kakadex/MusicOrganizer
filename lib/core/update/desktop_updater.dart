@@ -9,6 +9,7 @@
 /// 新版本已经躺在临时目录里，用户手动拷过去就行。绝不留下「新旧夹杂」的半吊子。
 library;
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -118,8 +119,30 @@ abstract final class DesktopUpdater {
   static Future<ProcessResult> Function(String exe, List<String> args)?
       debugRun;
 
-  static Future<ProcessResult> _run(String exe, List<String> args) =>
-      (debugRun ?? Process.run)(exe, args);
+  /// 跑一个外部命令，**强制按 latin1 收输出**。
+  ///
+  /// **为什么必须指定编码**：Dart 的 `Process.run` 不传 `stdoutEncoding` 时用
+  /// `systemEncoding` 做**流式**解码（内部走 `_Utf8Decoder.convertChunked`）。
+  /// 中文 Windows 上 `reg` / `powershell` 的输出是 GBK，字节一旦不是合法
+  /// UTF-8 就在 socket 回调里抛 `FormatException: Missing extension byte`。
+  /// 那个异常**不归任何 await 管**，也不在本函数的 try 里，会直达
+  /// `PlatformDispatcher.onError` → 弹崩溃页。2026-11-30 用户报的崩溃即此类。
+  ///
+  /// 选 latin1 而不是 utf8：latin1 对任意字节序列都成功、永不抛异常。
+  /// 这些命令的输出只用来判断成败与取错误文本，不需要正确还原中文；
+  /// 路径与退出码全是 ASCII，latin1 解出来与原文一致。
+  static Future<ProcessResult> _run(String exe, List<String> args) {
+    if (debugRun != null) {
+      // 测试替身只认两个参数，不传编码（它自己造结果，不碰真实进程）
+      return debugRun!(exe, args);
+    }
+    return Process.run(
+      exe,
+      args,
+      stdoutEncoding: latin1,
+      stderrEncoding: latin1,
+    );
+  }
 
   /// 解压：优先用系统自带的解压能力，都没有就返回失败（交给调用方提示手动解压）。
   ///
@@ -197,7 +220,8 @@ abstract final class DesktopUpdater {
       }
       final File sh = File('$dir${sep}mo-apply-update.sh');
       await sh.writeAsString(posixApplyScript(from, to), flush: true);
-      await Process.run('chmod', <String>['+x', sh.path]);
+      // 走 _run 而不是裸 Process.run：统一收编码，避免流式解码抛异常。
+      await _run('chmod', <String>['+x', sh.path]);
       return sh.path;
     } catch (e) {
       Log.warn('写更新脚本失败：$e');

@@ -280,6 +280,19 @@ abstract final class Log {
     return last.isEmpty ? '***' : '…/$last';
   }
 
+  /// 堆栈最多保留几帧。
+  ///
+  /// **原来是 6 帧，2026-11-30 因此查不出崩溃点**：那次报
+  /// `FormatException: Missing extension byte`，6 帧全是 Dart 标准库内部
+  /// （`_Utf8Decoder.convertChunked` / `_Utf8ConversionSink.addSlice` /
+  /// … / `_Socket._onData`），**没有一帧落在业务代码上**，无从定位是哪个
+  /// 调用触发的。
+  ///
+  /// 现在取 20 帧：标准库内部帧通常只有 8~12 层，20 帧刚好能越过它们看到
+  /// 第一个 `package:musicorganizer/...` 帧。日志只保留函数名、不含路径，
+  /// 行数增加不影响脱敏口径。
+  static const int _stackFrames = 20;
+
   static String _shortStack(StackTrace stack) {
     final List<String> lines = stack
         .toString()
@@ -287,7 +300,7 @@ abstract final class Log {
         .where((String l) => l.trim().isNotEmpty)
         .toList();
     if (lines.isEmpty) return '';
-    return lines.take(6).map((String l) {
+    return lines.take(_stackFrames).map((String l) {
       final String t = l.trim();
       // 只留「函数名(文件:行)」里的函数名。
       // 堆栈帧形如 "#0      Foo.build (package:a/b.dart:1:2)"：必须先剥掉

@@ -117,12 +117,46 @@ class DesktopFileStore implements FileStore {
 
   /// 用系统默认播放器打开一首歌（Windows：shell start）。
   /// 返回 null=成功，否则为失败原因。
+  ///
+  /// ## 先自己判断文件在不在，不把决定权交给 cmd
+  ///
+  /// **为什么不能只靠 `cmd /c start` 的退出码**：文件不存在时，`start`
+  /// 仍会返回 **0**（它成功地把请求交给了系统），真正的失败是 Windows
+  /// 之后弹的那个「找不到文件」对话框。也就是说**退出码判断不出来**，
+  /// 只能靠 stderr 文本——而那段文本是中文 GBK，正是下面这个崩溃的来源。
+  ///
+  /// 所以改成：**先自己查文件是否存在**。不存在就直接返回一句中文，
+  /// 既不调 cmd、也不解析任何外部输出——**乱码与崩溃同时消失**。
+  ///
+  /// ## 编码陷阱（2026-11-30 用户实测崩溃，两轮才定位）
+  ///
+  /// 历史：这里先是 `stdoutEncoding: utf8, stderrEncoding: utf8`。而
+  /// `cmd /c start` 在**找不到文件 / 路径含中文**时把**中文**写进 stderr
+  /// —— 那是 **GBK**，不是 UTF-8。Dart 按 utf8 解就抛
+  /// `FormatException: Missing extension byte`，且该异常发生在**流式解码
+  /// 的 socket 回调里**（栈顶 `_Utf8Decoder.convertChunked` /
+  /// `_Socket._onData`），**不归 await 管、不在 try 里**，直达
+  /// `PlatformDispatcher.onError` → 弹崩溃页 → 用户点按钮后界面无可恢复。
+  ///
+  /// 第一轮修法是把编码换成 [latin1]（永不抛异常），代价是提示里出现
+  /// `ÏµÍ³ÕÒ²»µ½` 这种乱码（实为「系统找不到」）。用户实测反馈「能用但难看」。
+  /// **本轮改成根本不调用 cmd**，因此既不用 latin1、也不再有乱码。
+  ///
+  /// 仍保留 [latin1]：万一真走到 cmd（比如存在性检查与实际打开之间文件
+  /// 被删），它保证**不会再崩**。宁可提示难看，也不能崩。
   @override
   Future<String?> openWithPlayer(VFile f) async {
     _assertWithinRoots(f.docId);
+    // ① 文件不存在：直接给可读中文，不调外部命令（避免 GBK 解码问题）
+    if (!await File(f.docId).exists()) {
+      return '打不开：文件已不存在（可能已删除或改名）';
+    }
+    // ② 存在才交给系统。这里仍用 latin1：真出错时绝不因编码崩掉。
     final ProcessResult r = await Process.run(
         'cmd', <String>['/c', 'start', '', f.docId],
-        stdoutEncoding: utf8, stderrEncoding: utf8);
+        stdoutEncoding: latin1, stderrEncoding: latin1);
+    // start 找不到文件时退出码仍是 0，所以不能只看它；
+    // 但走不到这里就已经返回了，此处只需处理「真的启动失败」。
     if (r.exitCode == 0) return null;
     final String err = '${r.stderr}'.trim();
     return err.isEmpty ? '打不开（退出码 ${r.exitCode}）' : '打不开：$err';

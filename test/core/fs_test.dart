@@ -130,5 +130,41 @@ void main() {
             throwsA(isA<FileStoreException>()));
       });
     });
+
+    // ─────────────────────────────────────────────────────────────────
+    // openWithPlayer：文件不存在时必须给中文提示，且**不得抛异常、不得乱码**
+    //
+    // 这条锁的是 2026-11-30 用户那次崩溃的最终修法：
+    // 原来靠 `cmd /c start` 的 stderr 判断失败，而那段中文是 GBK，
+    // 按 UTF-8 解就抛 FormatException（栈顶是流式解码，try 包不住）→ 崩溃页。
+    // 现在改成**先自己查文件是否存在**，不存在就直接返回中文，不碰 cmd。
+    //
+    // 断言要点：
+    //   ① 返回非 null（说明识别为失败）
+    //   ② 文案是**可读中文**，不是 latin1 乱码（不含 Ã / µ 这类字符）
+    //   ③ 不抛异常
+    // ─────────────────────────────────────────────────────────────────
+    test('openWithPlayer：文件不存在时返回可读中文、不乱码、不抛异常', () async {
+      final String gone = '${dir.path}/已被删除的歌.mp3';
+      // 确认真的不存在
+      expect(File(gone).existsSync(), isFalse);
+
+      // ③ 不抛异常：直接 await，抛了测试自然失败（不用 returnsNormally
+      //    包 async——那个组合对异步错误无效，会假绿）
+      final String? err = await store.openWithPlayer(
+          VFile(docId: gone, name: '已被删除的歌.mp3', size: 1, lastModified: 1));
+
+      // ① 识别为失败
+      expect(err, isNotNull, reason: '文件不存在必须返回错误说明，不能当成功');
+      // ② 可读中文、不是乱码
+      expect(err, contains('不存在'),
+          reason: '应给出「文件已不存在」这类可读说明，实际：$err');
+      expect(err, contains('打不开'));
+      // 乱码特征：latin1 解 GBK 会出现这些拉丁扩展字符
+      for (final String mojibake in <String>['Ã', 'µ', 'Ï', 'Õ', '²', '½']) {
+        expect(err, isNot(contains(mojibake)),
+            reason: '提示里出现了 latin1 乱码「$mojibake」，实际：$err');
+      }
+    });
   });
 }

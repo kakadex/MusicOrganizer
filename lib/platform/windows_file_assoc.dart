@@ -5,6 +5,7 @@
 /// 用户取消关联后双击 mp3 会变成「找不到应用」。
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -79,8 +80,20 @@ abstract final class WindowsFileAssoc {
   }
 
   static Future<String?> _queryDefault(String key) async {
-    final ProcessResult r =
-        await Process.run('reg', <String>['query', key, '/ve']);
+    final ProcessResult r = await Process.run(
+      'reg',
+      <String>['query', key, '/ve'],
+      // **必须指定编码**：中文 Windows 上 `reg` 的输出是 GBK，而 Dart 不指定时
+      // 用 `systemEncoding` 走**流式**解码（`_Utf8Decoder.convertChunked`）。
+      // 一旦字节不是合法 UTF-8，就在 socket 回调里抛
+      // `FormatException: Missing extension byte`——那个异常不归任何 await
+      // 管、也不在 try 里，会直达 `PlatformDispatcher.onError` 弹崩溃页。
+      // 2026-11-30 用户报的崩溃就是这一类（见交接文档）。
+      // 用 latin1 而不是 utf8：它对任意字节都成功，不会抛异常；
+      // 注册表路径 / ProgID 全是 ASCII，latin1 解出来与原文一致。
+      stdoutEncoding: latin1,
+      stderrEncoding: latin1,
+    );
     if (r.exitCode != 0) return null;
     final RegExp m = RegExp(r'REG_SZ\s+(.+)$', multiLine: true);
     final RegExpMatch? match = m.firstMatch('${r.stdout}');
@@ -89,7 +102,14 @@ abstract final class WindowsFileAssoc {
 
   static Future<void> _run(List<String> args) async {
     try {
-      await Process.run('reg', args);
+      await Process.run(
+        'reg',
+        args,
+        // 同上：不指定编码会因 GBK 输出在流式解码里抛异常。
+        // 这里连结果都不看，更不该为一个用不到的输出把应用搞崩。
+        stdoutEncoding: latin1,
+        stderrEncoding: latin1,
+      );
     } catch (_) {
       // 组策略限制下的机器可能连 HKCU 都写不了：交给调用方按失败处理
     }
