@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musicorganizer/app/theme/mo_theme.dart';
 import 'package:musicorganizer/app/theme/palette.dart';
+import 'package:musicorganizer/app/ui_kit.dart';
 import 'package:musicorganizer/core/tx/write_preview.dart';
 import 'package:musicorganizer/feature/common/write_confirm_sheet.dart';
 
@@ -9,7 +10,15 @@ import 'package:musicorganizer/feature/common/write_confirm_sheet.dart';
 /// 1. 条目很多时，底部确认按钮必须仍然可见、可点（列表自己滚，按钮不跟着滚走）；
 /// 2. 一项都没勾时按钮禁用并给出提示；
 /// 3. 取消返回 null，确认返回勾中的那批。
+///
+/// **为什么显式钉住 `sheetAsDialogOverride = false`**：这组用例本来测的是手机
+/// 底部抽屉形态（400×700 的小窗）。桌面/手机分叉加上以后，测试宿主是 win32、
+/// `Repo.isDesktop` 恒为 true，不钉住的话它们会**悄悄改成测桌面对话框**，
+/// 手机那条分支就再没人覆盖了。桌面对话框形态另见
+/// `test/app/mo_modal_shell_test.dart` 的 `WriteConfirmSheet` 用例。
 void main() {
+  setUp(() => sheetAsDialogOverride = false);
+  tearDown(() => sheetAsDialogOverride = null);
   List<WriteTarget> many(int n) => <WriteTarget>[
         for (int i = 0; i < n; i++)
           WriteTarget(

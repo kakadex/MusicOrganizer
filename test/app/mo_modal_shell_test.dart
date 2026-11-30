@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:musicorganizer/app/theme/mo_theme.dart';
 import 'package:musicorganizer/app/theme/palette.dart';
 import 'package:musicorganizer/app/ui_kit.dart';
+import 'package:musicorganizer/core/tx/write_preview.dart';
+import 'package:musicorganizer/feature/common/write_confirm_sheet.dart';
 
 /// 桌面 / 手机两条外壳分支：同一份内容，形态必须不同。
 ///
@@ -197,6 +199,69 @@ void main() {
       expect(sheetAsDialog, isTrue);
       sheetAsDialogOverride = false;
       expect(sheetAsDialog, isFalse);
+    });
+  });
+
+  group('真实面板在对话框里也成立（WriteConfirmSheet，14 个调用点的公共入口）', () {
+    setUp(() => sheetAsDialogOverride = true);
+
+    testWidgets('30 条变更时确认按钮在屏内且可点', (WidgetTester tester) async {
+      final List<WriteTarget> targets = <WriteTarget>[
+        for (int i = 0; i < 30; i++)
+          WriteTarget(
+            docId: 'r/$i.mp3',
+            name: '示例曲目 $i.mp3',
+            path: '示例歌手',
+            kind: WriteKind.tag,
+            note: '示例来源',
+            lines: <WriteLine>[
+              WriteLine(
+                label: '标题',
+                oldText: '旧名 $i',
+                newText: '新名 $i',
+                key: 'title',
+              ),
+            ],
+          ),
+      ];
+
+      List<WriteTarget>? got;
+      await pumpHost(tester, (BuildContext ctx) async {
+        got = await WriteConfirmSheet.show(
+          ctx,
+          title: '确认写入',
+          subtitle: '勾中的曲目会被写入',
+          targets: targets,
+          unit: '首',
+        );
+      });
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+
+      // 注意：不能量 `Dialog` 本身 —— 它的渲染盒就是整个路由（整屏），
+      // 量出来永远是 800，区分不了形态。改为量真实可见的内容边界。
+      // 另外 WriteConfirmSheet 用的是**自己的外壳**（SafeArea + ConstrainedBox
+      // + Column(min)），不是 MoSheetScaffold，所以也不能锚 MoSheetScaffold。
+      final Rect title = tester.getRect(find.text('确认写入'));
+      final Finder commit = find.text('写入 30 首');
+      expect(commit, findsOneWidget);
+      final Rect commitRect = tester.getRect(commit);
+
+      // 判别「居中卡片 vs 贴底抽屉」的两条硬指标：
+      // 面板上方有可见背景、底栏下方也有可见背景。贴底抽屉的底栏会紧贴 800。
+      expect(title.top, greaterThan(40),
+          reason: '面板上方必须留出背景，实测标题 top=${title.top}');
+      expect(800 - commitRect.bottom, greaterThan(20),
+          reason: '底栏不能贴屏幕底边，实测下方只留 ${800 - commitRect.bottom}');
+      // 高度被 0.82 上限截住，不会长成整屏
+      expect(commitRect.bottom - title.top, lessThanOrEqualTo(800 * 0.82),
+          reason: '内容高度应被上限截住');
+      expect(title.left, greaterThan(0), reason: '左右要留白，不铺满整窗');
+
+      await tester.tap(commit);
+      await tester.pumpAndSettle();
+      expect(got, isNotNull);
+      expect(got!.length, 30);
     });
   });
 }
