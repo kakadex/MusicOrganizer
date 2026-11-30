@@ -38,7 +38,9 @@ target_compile_options(${BINARY_NAME} PRIVATE "/utf-8")
 # Add dependency libraries and include directories. Add any application-specific
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
-target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib" "shell32.lib")
+# shell32：SHParseDisplayName / SHOpenFolderAndSelectItems（资源管理器定位，0.3.19）
+# ole32：CoTaskMemFree 释放 shell 分配的 PIDL
+target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib" "shell32.lib" "ole32.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.

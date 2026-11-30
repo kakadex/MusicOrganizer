@@ -34,6 +34,7 @@ import '../../core/task/task_center.dart';
 import '../covers/covers_page.dart';
 import '../editor/editor_page.dart';
 import '../../platform/mini_player.dart';
+import '../../platform/reveal_in_explorer.dart';
 import '../../core/fs/saf_file_store.dart';
 import '../lyrics_batch/lyrics_batch_page.dart';
 import '../../core/tx/write_preview.dart';
@@ -165,6 +166,19 @@ class _LibraryPageState extends State<LibraryPage> {
     _filter = Repo.instance.settings.get<int>('filter', fallback: 0) ?? 0;
     _sort = Repo.instance.settings.get<int>('sort_key', fallback: 0) ?? 0;
     _desc = Repo.instance.settings.get<bool>('sort_desc', fallback: false) ?? false;
+    // 列宽 / 列显隐（0.3.19）：从设置读回，没有就用 flex 默认。
+    for (final MoTableColumn c in _tableColumns) {
+      final double? w = Repo.instance.settings.get<double>('col_w:${c.key}');
+      if (w != null && w > 0) _colWidths[c.key] = w;
+    }
+    final String hidden =
+        Repo.instance.settings.get<String>('col_hidden', fallback: '') ?? '';
+    for (final String s in hidden.split(',')) {
+      final int? k = int.tryParse(s.trim());
+      if (k != null) _hiddenCols.add(k);
+    }
+    // 至少留一列：设置文件被改坏（全隐藏）时自动回退，否则表头空白、没法恢复
+    if (_hiddenCols.length >= _tableColumns.length) _hiddenCols.clear();
     // 曲目增删 / 标签读回后要重建列表：`loadMeta` 只是把新值写进 Entry 和
     // VFile，页面不重建就还是旧标题——删完标签得手动下拉一次才更新，就是这个。
     _repoChanges = Repo.instance.changes
@@ -744,9 +758,6 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 
   Future<void> _matchSelected({bool ignoreMemory = false}) async {
-    final repo = Repo.instance;
-    final runner = repo.runner;
-    if (runner == null) return;
     final List<VFile> files = <VFile>[];
     // 没有勾选任何条目时，把当前筛选结果整批交出去；勾了就只处理勾中的
     final bool byFilter = _selected.isEmpty;
@@ -755,6 +766,22 @@ class _LibraryPageState extends State<LibraryPage> {
       if (f == null) continue;
       if (byFilter || _selected.contains(e.docId)) files.add(f);
     }
+    await _matchFiles(files, ignoreMemory: ignoreMemory);
+  }
+
+  /// 对指定的一批文件跑标签匹配（右键菜单「批量补标签」用）。
+  ///
+  /// 与 [_matchSelected] 共用 [_matchFiles]：右键单行时用户预期是
+  /// 「处理这一首」，不是「处理当前筛选下的整屏」，所以不走勾选/筛选口径。
+  Future<void> _matchSelectedFor(List<VFile> files) =>
+      _matchFiles(files, ignoreMemory: false);
+
+  /// 真正的匹配执行体：只认传进来的文件列表，不再自己决定处理谁。
+  Future<void> _matchFiles(List<VFile> files,
+      {bool ignoreMemory = false}) async {
+    final repo = Repo.instance;
+    final runner = repo.runner;
+    if (runner == null) return;
     if (files.isEmpty) return;
     setState(() => _busy = true);
     // 边跑边存已完成的结果：中途暂停 / 取消时也能把「已获取的部分」拿出来看
@@ -1335,26 +1362,48 @@ class _LibraryPageState extends State<LibraryPage> {
     //
     // 只补表头这一层，行内容仍是原来的 `_row`——不动已有的封面加载、
     // 拖选、多选、键盘当前项这些行为，避免把 826 条测试依赖的东西改坏。
-    if (!_tableMode) return clipped;
-    return Column(
-      children: <Widget>[
-        Center(
-          child: SizedBox(
-            width: (MediaQuery.maybeOf(context)?.size.width ?? 0) >
-                    _desktopColumnWidth
-                ? _desktopColumnWidth
-                : null,
-            child: MoTableHeader(
-              columns: _tableColumns,
-              sortKey: _sort,
-              desc: _desc,
-              onSort: _sortByColumn,
-              leadingWidth: _tableLeadingWidth,
-            ),
-          ),
-        ),
-        Expanded(child: clipped),
-      ],
+    final Widget body = !_tableMode
+        ? clipped
+        : Column(
+            children: <Widget>[
+              Center(
+                child: SizedBox(
+                  width: (MediaQuery.maybeOf(context)?.size.width ?? 0) >
+                          _desktopColumnWidth
+                      ? _desktopColumnWidth
+                      : null,
+                  child: MoTableHeader(
+                    columns: _visibleColumns,
+                    allColumns: _tableColumns,
+                    sortKey: _sort,
+                    desc: _desc,
+                    onSort: _sortByColumn,
+                    leadingWidth: _tableLeadingWidth,
+                    overrides: _colWidths,
+                    onResize: _resizeColumn,
+                    hiddenKeys: _hiddenCols,
+                    onToggleColumn: _toggleColumn,
+                    // 与行共用同一份列宽，避免表头与行错位
+                    forcedWidths: _listColumnWidths(),
+                  ),
+                ),
+              ),
+              Expanded(child: clipped),
+            ],
+          );
+    // 常显滚动条（0.3.19）。
+    //
+    // **必须包在 Center 外面**：包在里面（即包 `content`）时，滚动条画在
+    // 1000dp 限宽列的右缘——也就是窗口中间，这正是 2026-11-29 截图 09
+    // 记录的问题。包在 Center 外，滚动条贴的是可用宽度的右缘，宽窗口下
+    // 落在右侧留白里，不压住任何一行文字。
+    //
+    // 用同一个 [_scrollController]：Scrollbar 自己不去找 ScrollPosition，
+    // 它认的是 controller 上挂着的那个，换一个就变成「拖不动」。
+    return Scrollbar(
+      controller: _scrollController,
+      thumbVisibility: true,
+      child: body,
     );
   }
 
@@ -1369,6 +1418,7 @@ class _LibraryPageState extends State<LibraryPage> {
   /// 表格列定义。`key` 与 `_sort` 的序号一一对应（见 [_sorts]）。
   ///
   /// flex 之和 = 100，按窗口宽度等比分配；标题列最宽，其余按内容长度给。
+  /// 用户拖拽过某列后，那列改用它保存的像素宽度（见 [_colWidths]）。
   static const List<MoTableColumn> _tableColumns = <MoTableColumn>[
     MoTableColumn(key: 1, label: '标题', flex: 30, minWidth: 140),
     MoTableColumn(key: 2, label: '歌手', flex: 18, minWidth: 80),
@@ -1377,6 +1427,95 @@ class _LibraryPageState extends State<LibraryPage> {
     MoTableColumn(key: 4, label: '大小', flex: 10, minWidth: 62, align: TextAlign.right),
     MoTableColumn(key: 5, label: '修改时间', flex: 14, minWidth: 96, align: TextAlign.right),
   ];
+
+  /// 用户拖拽后的列宽（像素）。键为列 key，值为宽度。
+  ///
+  /// 持久化到设置（`col_w:<key>`），重启后保持。空 = 全部按 flex 分。
+  final Map<int, double> _colWidths = <int, double>{};
+
+  /// 被隐藏的列 key（右键表头勾选）。
+  ///
+  /// 持久化为 `col_hidden` = 逗号分隔的 key 列表。至少保留一列：
+  /// 全隐藏后表头空掉，用户没法再勾回来。
+  final Set<int> _hiddenCols = <int>{};
+
+  /// 当前可见的列（按显隐过滤后的 [ _tableColumns ]）。
+  List<MoTableColumn> get _visibleColumns =>
+      _tableColumns.where((MoTableColumn c) => !_hiddenCols.contains(c.key)).toList();
+
+  /// 列表里每一行能拿到的可用宽度。
+  ///
+  /// 桌面列表被 `min(窗口宽, _desktopColumnWidth)` 限宽并居中，行宽就是这个
+  /// 值；表头用的是同一个限宽，所以两边的 `MoTableLayout.resolve` 输入一致。
+  double _listAvailableWidth() {
+    final double w = MediaQuery.maybeOf(context)?.size.width ?? 0;
+    return w > _desktopColumnWidth ? _desktopColumnWidth : w;
+  }
+
+  /// 行内「不属于列」的宽度：左右 padding + 封面 + 间距 + 多选框。
+  ///
+  /// **必须扣掉**，否则列宽按整行宽解算会超出行内可用空间——实测表现是
+  /// `Row` 溢出 19px（RenderFlex overflowed）。行与表头是两套布局：
+  /// 表头只有 [ _tableLeadingWidth ] 的左侧留白，行里则还有封面和 padding。
+  double _rowChromeWidth() {
+    final double ts =
+        (MediaQuery.maybeOf(context)?.textScaler.scale(100) ?? 100) / 100;
+    // 与 SongRow 的 compact 分支一致（桌面端 compact = true）：
+    // padding 10*2 + 封面 32 + 间距 9
+    final double padding = _compact ? 20 : 16;
+    final double cover = (_compact ? 32 : 46) * ts;
+    final double gap = (_compact ? 9 : 12) * ts;
+    // 多选态的勾选框：图标 16 + 右间距 6
+    final double check = _selectMode ? 22 : 0;
+    return padding + cover + gap + check;
+  }
+
+  /// 行内单元格用的像素宽度（与表头同一份解算结果）。
+  ///
+  /// 注意可用宽度扣的是 [_rowChromeWidth] 而不是 [_tableLeadingWidth]：
+  /// 行里除了左侧封面还有右侧 padding，两者不相等。列宽取「表头」与「行」
+  /// 两者中较小的那个可用宽度，保证两边都不溢出。
+  List<double> _listColumnWidths() {
+    final double byRow = _listAvailableWidth() - _rowChromeWidth();
+    final double byHeader = _listAvailableWidth() - _tableLeadingWidth;
+    final double avail = byRow < byHeader ? byRow : byHeader;
+    return MoTableLayout.resolve(
+      columns: _visibleColumns,
+      available: avail,
+      overrides: _colWidths,
+    ).widths;
+  }
+
+  /// 拖动某列右缘：记录新宽度并落盘。
+  void _resizeColumn(int key, double width) {
+    setState(() => _colWidths[key] = width);
+    // 拖拽期间不落盘（每帧一次太频繁），松手才写——用 Future.microtask
+    // 合并同一帧内的多次调用。
+    _persistColWidths();
+  }
+
+  Timer? _colWidthPersist;
+
+  void _persistColWidths() {
+    _colWidthPersist?.cancel();
+    _colWidthPersist = Timer(const Duration(milliseconds: 400), () {
+      for (final MapEntry<int, double> e in _colWidths.entries) {
+        Repo.instance.setSetting('col_w:${e.key}', e.value);
+      }
+    });
+  }
+
+  /// 切换某列显隐。
+  void _toggleColumn(int key) {
+    setState(() {
+      if (!_hiddenCols.remove(key)) {
+        // 至少留一列：不让用户把最后一条可见列也关掉
+        if (_visibleColumns.length <= 1) return;
+        _hiddenCols.add(key);
+      }
+    });
+    Repo.instance.setSetting('col_hidden', _hiddenCols.join(','));
+  }
 
   /// 表头左侧给封面/勾选留的宽度。
   ///
@@ -1416,6 +1555,9 @@ class _LibraryPageState extends State<LibraryPage> {
         paused: _scrolling,
         compact: _compact,
         table: _tableMode,
+        // 表格列宽：与表头用同一份解算结果，否则行与表头会错位
+        colWidths: _tableMode ? _listColumnWidths() : null,
+        columns: _tableMode ? _visibleColumns : const <MoTableColumn>[],
         onDesktopTap: (bool ctrl, bool shift) {
           // 点一行同时把键盘光标也移过去：键盘与鼠标不该各指一行。
           _current = rowIndex;
@@ -1481,42 +1623,146 @@ class _LibraryPageState extends State<LibraryPage> {
     _showDetail(e);
   }
 
-  /// 桌面端右键菜单（0.3.7）：播放 / 查看详情 / 编辑标签 / 加入多选。
+  /// 桌面端右键菜单（0.3.19 扩到 10 项，分三组）。
   /// 手机端没有右键，不进这条路。
-  void _showRowContextMenu(Entry e, Offset position) async {
+  ///
+  /// 分组口径（照 Windows 资源管理器）：
+  /// 1. 播放 / 定位 / 复制路径——「这首在哪、怎么打开」；
+  /// 2. 编辑标签 / 批量补标签 / 补封面 / 补歌词——「改这首或这批的内容」；
+  /// 3. 加入多选 / 删除文件——「把它挑出来 / 处理掉」。
+  ///
+  /// 破坏性项（删除）单独放最后并标红，与上面的常用项拉开距离，
+  /// 避免鼠标顺着往下滑时误点。
+  Future<void> _showRowContextMenu(Entry e, Offset position) async {
+    final bool hasFile = e.file != null;
     final String? picked = await showMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(
           position.dx, position.dy, position.dx + 1, position.dy + 1),
-      items: const <PopupMenuEntry<String>>[
-        PopupMenuItem<String>(value: 'play', height: 40, child: Text('播放')),
-        PopupMenuItem<String>(
-            value: 'detail', height: 40, child: Text('查看详情')),
-        PopupMenuItem<String>(
-            value: 'edit', height: 40, child: Text('编辑标签')),
-        PopupMenuItem<String>(
-            value: 'select', height: 40, child: Text('加入多选')),
+      items: <PopupMenuEntry<String>>[
+        _ctxItem('play', '播放', Icons.play_arrow, shortcut: 'Enter'),
+        _ctxItem('detail', '查看详情', Icons.info_outline),
+        _ctxItem('reveal', '在资源管理器中显示', Icons.folder_open,
+            shortcut: 'Ctrl+Shift+E', enabled: hasFile),
+        _ctxItem('copy_path', '复制文件路径', Icons.link,
+            shortcut: 'Ctrl+Shift+C', enabled: hasFile),
+        const PopupMenuDivider(),
+        _ctxItem('edit', '编辑标签…', Icons.edit_outlined, shortcut: 'F2'),
+        _ctxItem('batch_tag', '批量补标签…', Icons.auto_fix_high),
+        _ctxItem('batch_cover', '批量补封面…', Icons.image_outlined),
+        _ctxItem('batch_lyrics', '批量补歌词…', Icons.lyrics_outlined),
+        const PopupMenuDivider(),
+        _ctxItem('select', '加入多选', Icons.check_circle_outline),
+        _ctxItem('delete', '删除文件…', Icons.delete_outline,
+            shortcut: 'Delete', danger: true, enabled: hasFile),
       ],
     );
     if (picked == null || !mounted) return;
+    final VFile? f = e.file;
     switch (picked) {
       case 'play':
-        _playEntry(e);
+        await _playEntry(e);
       case 'detail':
         _showDetail(e);
+      case 'reveal':
+        await _revealEntry(e);
+      case 'copy_path':
+        await _copyPath(e);
       case 'edit':
-        final VFile? f = e.file;
         if (f != null) {
           final bool? changed = await EditorPage.show(context, f);
           if (changed == true && mounted) _applyFilter();
         }
+      case 'batch_tag':
+        // 右键批量：只针对这一首（与多选态的「批量」区分开，
+        // 用户右键单行时预期是「处理这一首」，不是「处理整屏」）
+        if (f != null) await _matchSelectedFor(<VFile>[f]);
+      case 'batch_cover':
+        if (f != null) _push(CoversPage(files: <VFile>[f]));
+      case 'batch_lyrics':
+        if (f != null) _push(LyricsBatchPage(files: <VFile>[f]));
       case 'select':
         setState(() {
           _selectMode = true;
           _selected.add(e.docId);
         });
+      case 'delete':
+        if (f != null) await _deleteSelected(<VFile>[f]);
     }
   }
+
+  /// 右键菜单项：图标 + 文字 + 右侧快捷键提示。
+  ///
+  /// 用 [PopupMenuItem] 而不是自绘：菜单的定位、键盘导航、Esc 关闭都是
+  /// Flutter 自带的，自己画要把这些全重写一遍（对比：菜单栏那层是自己写的，
+  /// 因为框架在 Windows 上确实没有菜单栏）。
+  PopupMenuItem<String> _ctxItem(
+    String value,
+    String label,
+    IconData icon, {
+    String? shortcut,
+    bool danger = false,
+    bool enabled = true,
+  }) {
+    final Color fg = danger
+        ? const Color(0xFFD13438) // Windows 破坏性操作红
+        : MoKit.text(context);
+    final Color dim = MoKit.sub(context);
+    return PopupMenuItem<String>(
+      value: value,
+      height: 34,
+      enabled: enabled,
+      child: Row(
+        children: <Widget>[
+          Icon(icon, size: 15, color: enabled ? fg : dim.withValues(alpha: 0.5)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                color: enabled ? fg : dim.withValues(alpha: 0.5),
+              ),
+            ),
+          ),
+          if (shortcut != null) ...<Widget>[
+            const SizedBox(width: 16),
+            Text(
+              shortcut,
+              style: TextStyle(
+                fontSize: 11,
+                color: dim.withValues(alpha: enabled ? 0.9 : 0.4),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// 在资源管理器中定位并选中这一首。
+  ///
+  /// 走原生 `SHOpenFolderAndSelectItems`（见 [RevealInExplorer] 的说明：
+  /// `explorer /select` 在本机实测不生效）。
+  Future<void> _revealEntry(Entry e) async {
+    final VFile? f = e.file;
+    if (f == null) return;
+    final bool ok = await RevealInExplorer.reveal(f.docId);
+    if (!ok && mounted) {
+      moSnack(context, '打不开资源管理器：文件可能已被移动或删除');
+    }
+  }
+
+  /// 复制文件的完整路径到剪贴板。
+  Future<void> _copyPath(Entry e) async {
+    final VFile? f = e.file;
+    if (f == null) return;
+    await Clipboard.setData(ClipboardData(text: f.docId));
+    if (mounted) moSnack(context, '已复制路径');
+  }
+
 
   /// 播放一首（桌面双击 / 右键菜单共用）。逻辑与详情页「播放」按钮一致。
   Future<void> _playEntry(Entry e) async {
@@ -1919,6 +2165,8 @@ class _CoverRow extends StatefulWidget {
     this.paused = false,
     this.compact = false,
     this.table = false,
+    this.colWidths,
+    this.columns = const <MoTableColumn>[],
   });
 
   final Entry entry;
@@ -1942,6 +2190,18 @@ class _CoverRow extends StatefulWidget {
 
   /// 表格模式（Windows）：按列渲染，而不是「标题 + 副标题」两行。
   final bool table;
+
+  /// 表格每列的像素宽度（与表头同一份解算结果）。
+  ///
+  /// null = 还没解算出来（非表格模式 / 首帧），此时按 flex 均分兜底，
+  /// 保证不会渲染成 0 宽。
+  final List<double>? colWidths;
+
+  /// 当前可见的列定义（与 [colWidths] 一一对应）。
+  ///
+  /// 列显隐后可见列会变少，行内容必须跟着变——否则会出现「表头三列、
+  /// 行里六列」的错位。
+  final List<MoTableColumn> columns;
 
   @override
   State<_CoverRow> createState() => _CoverRowState();
@@ -2085,40 +2345,72 @@ class _CoverRowState extends State<_CoverRow> {
     );
   }
 
-  /// 组装表格一行的单元格（顺序与 flex 必须和 `_tableColumns` 一致）。
+  /// 组装表格一行的单元格。
+  ///
+  /// 顺序必须与 `_visibleColumns` 一致（表头也按它渲染）。宽度取
+  /// [colWidths]——与表头同一份解算结果，所以拖拽列宽时行与表头一起变，
+  /// 不会错位。
   List<Widget> _tableCells(BuildContext context, Entry e) {
     final Color text = MoKit.text(context);
     final Color dim = MoKit.sub(context);
-    return <Widget>[
-      // 标题（未读标签时用次级色，一眼看出哪些还没整理）
-      MoTableCell(
+    final List<double>? w = widget.colWidths;
+    // 兜底：拿不到解算结果时按 flex 比例给一个合理值，绝不渲染 0 宽
+    double widthAt(int i, int flex) =>
+        (w != null && i < w.length) ? w[i] : (flex * 8.0);
+
+    final List<MoTableColumn> cols = widget.columns;
+    // 按列 key 组装内容，这样列显隐后顺序与内容仍然对得上
+    final Map<int, Widget> byKey = <int, Widget>{
+      1: MoTableCell(
         text: e.displayTitle(),
-        flex: 30,
+        width: 0,
         color: e.metaLoaded ? text : dim,
         bold: true,
       ),
-      MoTableCell(text: e.artist.isEmpty ? '—' : e.artist, flex: 18, color: text),
-      MoTableCell(text: e.album.isEmpty ? '—' : e.album, flex: 20, color: dim),
-      MoTableCell(
+      2: MoTableCell(
+          text: e.artist.isEmpty ? '—' : e.artist, width: 0, color: text),
+      3: MoTableCell(
+          text: e.album.isEmpty ? '—' : e.album, width: 0, color: dim),
+      7: MoTableCell(
         text: e.ext().replaceFirst('.', '').toUpperCase(),
-        flex: 8,
+        width: 0,
         align: TextAlign.center,
         color: dim,
       ),
-      MoTableCell(
-        text: _fmtSize(e.size),
-        flex: 10,
-        align: TextAlign.right,
-        color: dim,
-      ),
-      MoTableCell(
-        text: _fmtDate(e.modified),
-        flex: 14,
-        align: TextAlign.right,
-        color: dim,
-      ),
-    ];
+      4: MoTableCell(
+          text: _fmtSize(e.size), width: 0, align: TextAlign.right, color: dim),
+      5: MoTableCell(
+          text: _fmtDate(e.modified),
+          width: 0,
+          align: TextAlign.right,
+          color: dim),
+    };
+
+    final List<Widget> out = <Widget>[];
+    for (int i = 0; i < cols.length; i++) {
+      final MoTableColumn c = cols[i];
+      final Widget? cell = byKey[c.key];
+      if (cell == null) continue;
+      // 宽度按「这一列在可见列里的下标」取，与表头解算一一对应
+      out.add(_withWidth(cell, widthAt(i, c.flex)));
+    }
+    return out;
   }
+
+  /// 给单元格换上真实像素宽度（构造时还不知道，这里统一改）。
+  Widget _withWidth(Widget cell, double width) {
+    if (cell is MoTableCell) {
+      return MoTableCell(
+        text: cell.text,
+        width: width,
+        align: cell.align,
+        color: cell.color,
+        bold: cell.bold,
+      );
+    }
+    return cell;
+  }
+
 
   /// 字节数 → 人读的大小（与资源管理器口径接近）。
   static String _fmtSize(int bytes) {

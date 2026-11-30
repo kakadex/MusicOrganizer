@@ -12,6 +12,12 @@ void CreateAndAttachConsole();
 // encoded in UTF-8. Returns an empty std::string on failure.
 std::string Utf8FromUtf16(const wchar_t* utf16_string);
 
+// 反方向：UTF-8 → UTF-16（宽字符）。
+//
+// 资源管理器定位（0.3.19）需要把 Dart 传来的 UTF-8 路径转成宽字符再交给
+// shell32 的 API。原来只有 Utf8FromUtf16（读拖放路径用），没有这一半。
+std::wstring Utf16FromUtf8(const char* utf8_string);
+
 // Gets the command line arguments passed in as a std::vector<std::string>,
 // encoded in UTF-8. Returns an empty std::vector<std::string> on failure.
 std::vector<std::string> GetCommandLineArguments();

@@ -67,3 +67,29 @@ std::string Utf8FromUtf16(const wchar_t* utf16_string) {
   }
   return utf8_string;
 }
+
+std::wstring Utf16FromUtf8(const char* utf8_string) {
+  if (utf8_string == nullptr) {
+    return std::wstring();
+  }
+  // 与 Utf8FromUtf16 同一套口径：先按有界长度量一次，再按量出来的长度分配，
+  // 避免超长 / 未终止字符串把缓冲区算爆（CWE-126）。
+  int input_length =
+      static_cast<int>(strnlen(utf8_string, UNICODE_STRING_MAX_CHARS));
+  int target_length = ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                           utf8_string, input_length, nullptr, 0);
+  std::wstring utf16_string;
+  if (target_length == 0 ||
+      static_cast<size_t>(target_length) > utf16_string.max_size()) {
+    return utf16_string;
+  }
+  utf16_string.resize(target_length);
+  int converted_length = ::MultiByteToWideChar(
+      CP_UTF8, MB_ERR_INVALID_CHARS, utf8_string, input_length,
+      utf16_string.data(), target_length);
+  if (converted_length == 0) {
+    return std::wstring();
+  }
+  return utf16_string;
+}
+

@@ -2,6 +2,8 @@
 
 #include <flutter/standard_method_codec.h>
 #include <shellapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
 
 #include <optional>
 #include <string>
@@ -67,6 +69,50 @@ bool FlutterWindow::OnCreate() {
             Win32Window::SetTitleBarDark(GetHandle(), *dark);
           }
           result->Success();
+          return;
+        }
+        if (call.method_name() == "revealInExplorer") {
+          // 在资源管理器中定位并选中一个文件。
+          //
+          // 为什么不用 `explorer.exe /select,<路径>`（2026-11-30 实测证伪）：
+          // 本机存在存活的 explorer 实例时，新的 explorer.exe 会把请求转交给
+          // 已有进程后**自己立刻退出**，命令行参数在这条转交路径上被吞掉，
+          // /select 不生效——实测三种写法（连写、逗号后加空格、cmd /c start）
+          // 全部只打开目录、不选中文件，高亮停在列表首项。而且它的退出码恒为
+          // 1（成功也是 1），无法判断成败。
+          //
+          // SHOpenFolderAndSelectItems 走 shell 的 IDL 接口，不经命令行解析，
+          // 实测能正确选中；返回 hr==S_OK 可判定。单文件用 cidl=0 + apidl=nullptr
+          // 的「定位并选中该项」形式（与多选形式等价且更短）。
+          const auto* args =
+              std::get_if<flutter::EncodableMap>(call.arguments());
+          if (args == nullptr) {
+            result->Error("bad_args", "revealInExplorer expects a map");
+            return;
+          }
+          auto it = args->find(flutter::EncodableValue("path"));
+          if (it == args->end()) {
+            result->Error("bad_args", "revealInExplorer: missing path");
+            return;
+          }
+          const std::string* path = std::get_if<std::string>(&it->second);
+          if (path == nullptr || path->empty()) {
+            result->Error("bad_args", "revealInExplorer: path must be string");
+            return;
+          }
+          const std::wstring wide = Utf16FromUtf8(path->c_str());
+
+          PIDLIST_ABSOLUTE pidl = nullptr;
+          SFGAOF attrs = 0;
+          const HRESULT parsed = ::SHParseDisplayName(
+              wide.c_str(), nullptr, &pidl, 0, &attrs);
+          if (FAILED(parsed) || pidl == nullptr) {
+            result->Success(flutter::EncodableValue(false));
+            return;
+          }
+          const HRESULT opened = ::SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0);
+          ::CoTaskMemFree(pidl);
+          result->Success(flutter::EncodableValue(SUCCEEDED(opened)));
           return;
         }
         result->NotImplemented();
