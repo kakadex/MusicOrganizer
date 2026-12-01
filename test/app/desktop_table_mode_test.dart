@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -334,6 +335,148 @@ void main() {
     // ④ 而且必须是「以最后那次的为准」：蓝在第二行，不在第一行
     expect(bgOf('示例歌名'), isNot(selectedColor),
         reason: '按 Tab 后，之前单击选中的行必须让出蓝底（以后选中的为准）');
+  });
+
+  // ───────────────────────────────────────────────────────────────────
+  // **点列表空白处清空选择**（2026-12-02 用户要求）。
+  //
+  // 曲目不满一屏时，最后一行下方是一大片空白。资源管理器 / iTunes 的通用
+  // 习惯是「点空白 = 取消选择」，这里补齐。
+  //
+  // 关键：清空必须连 `_current`（键盘当前项）一起清——它与点击选中共用
+  // 同一种蓝底，只清 `_selected` 会剩一条蓝，用户看到的仍是「还选着」。
+  // ───────────────────────────────────────────────────────────────────
+
+  /// 数出界面上所有「选中蓝底」的行数。0 = 没有任何选中。
+  int blueRows(WidgetTester tester) => tester
+      .widgetList<Container>(find.byType(Container))
+      .where((Container c) {
+        final Decoration? d = c.decoration;
+        return d is BoxDecoration && d.color == MoPalette.light.rowSelected;
+      })
+      .length;
+
+  /// 列表下方空白的一个点。
+  ///
+  /// 不用「最后一行的文本」定位：表格模式渲染的是标签标题，没标签的行显示
+  /// 文件名，写死某个文本会脆。改用曲目 ListView 自身的矩形——3 首 × 44dp
+  /// 远小于一屏，底边往上 30dp 必定落在空白区。
+  ///
+  /// 注意页面上有**两个** ListView（顶部筛选条是横向的那个），必须挑纵向的。
+  Offset blankBelow(WidgetTester tester) {
+    final Finder f = find.byWidgetPredicate(
+      (Widget w) => w is ListView && w.scrollDirection == Axis.vertical,
+    );
+    final Rect r = tester.getRect(f);
+    return Offset(r.center.dx, r.bottom - 30);
+  }
+
+  testWidgets('点列表下方空白：清空选择，一个蓝底都不剩',
+      (WidgetTester tester) async {
+    seed(Repo.instance);
+    await pumpTable(tester);
+
+    // ① 先单击选中一行
+    await tester.tap(find.text('示例歌名').first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(blueRows(tester), 1, reason: '前提：单击后应有 1 行选中');
+
+    // ② 点最后一行下方的空白
+    await tester.tapAt(blankBelow(tester));
+    await tester.pumpAndSettle();
+
+    expect(blueRows(tester), 0,
+        reason: '点空白后不该还有任何蓝底 —— 若剩 1 个，'
+            '就是只清了 _selected 没清 _current（键盘当前项那条蓝）');
+  });
+
+  testWidgets('多选后点空白：退出多选，操作条消失', (WidgetTester tester) async {
+    seed(Repo.instance);
+    await pumpTable(tester);
+
+    // Ctrl+A 全选进多选
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.text('已选 3'), findsOneWidget, reason: '前提：应已全选 3 首');
+
+    await tester.tapAt(blankBelow(tester));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('已选'), findsNothing,
+        reason: '点空白应退出多选、收起底部操作条');
+    expect(blueRows(tester), 0, reason: '多选清空后也不该剩蓝底');
+  });
+
+  testWidgets('点行不清空：空白判定不能误伤正常选中', (WidgetTester tester) async {
+    seed(Repo.instance);
+    await pumpTable(tester);
+
+    await tester.tap(find.text('示例歌名').first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+
+    // 再点另一行：应当换成那一行选中，而不是被「空白判定」清成 0
+    await tester.tap(find.text('另一首').first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+
+    expect(blueRows(tester), 1,
+        reason: '点在行上必须正常选中。若为 0，说明空白判定把行也算成空白了');
+  });
+
+  testWidgets('右键点空白不清空：右键要留给上下文菜单', (WidgetTester tester) async {
+    seed(Repo.instance);
+    await pumpTable(tester);
+
+    await tester.tap(find.text('示例歌名').first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(blueRows(tester), 1);
+
+    await tester.tapAt(blankBelow(tester), buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+
+    expect(blueRows(tester), 1,
+        reason: '右键不是「取消选择」手势，选中必须保留');
+  });
+
+  testWidgets('键盘 Tab 选中后点空白：同样清空', (WidgetTester tester) async {
+    seed(Repo.instance);
+    await pumpTable(tester);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(blueRows(tester), 1, reason: '前提：Tab 应产生一行蓝底');
+
+    await tester.tapAt(blankBelow(tester));
+    await tester.pumpAndSettle();
+
+    expect(blueRows(tester), 0, reason: '键盘当前项也要能被点空白清掉');
+  });
+
+  testWidgets('点左侧页面边距那条空白带：同样清空', (WidgetTester tester) async {
+    seed(Repo.instance);
+    await pumpTable(tester);
+
+    await tester.tap(find.text('示例歌名').first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(blueRows(tester), 1);
+
+    // 列表左缘再往左 8dp = 页面 16dp 内边距里，用户眼里也是空白。
+    // 这条带没有任何子组件，Listener 必须是 opaque 才收得到事件。
+    final Rect r = tester.getRect(find.byWidgetPredicate(
+      (Widget w) => w is ListView && w.scrollDirection == Axis.vertical,
+    ));
+    await tester.tapAt(Offset(r.left - 8, r.center.dy));
+    await tester.pumpAndSettle();
+
+    expect(blueRows(tester), 0,
+        reason: '左右页面边距也是空白，点它应清空。'
+            '若仍为 1，说明 Listener 没设 opaque，那条竖带收不到指针事件');
   });
 }
 

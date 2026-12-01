@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -628,6 +629,25 @@ class _LibraryPageState extends State<LibraryPage> {
     });
   }
 
+  /// 清空选择的**唯一入口**（点空白 / Esc / 返回手势 / 底部「关闭」共用）。
+  ///
+  /// 必须同时清 `_current`：2026-12-01 起「键盘当前项」与「点击选中」合并成
+  /// 一套视觉（都画 `rowSelected` 蓝底，见 SongRow）。只清 `_selected` 会
+  /// 剩一条蓝底——用户看到的仍是「还选中着一行」。
+  ///
+  /// `_lastTapIndex` 也要归零：它是 Shift 范围选的锚点，留着会让下一次
+  /// Shift+点击从一个早已取消选中的行开始拉范围。
+  void _clearSelection() {
+    if (_selected.isEmpty && _current < 0 && !_selectMode) return;
+    setState(() {
+      _selected.clear();
+      _selectMode = false;
+      _current = -1;
+      _lastTapIndex = -1;
+      _dragSelecting = false;
+    });
+  }
+
   /// 删除选中的文件（不可撤销，先确认再删）。
   Future<void> _deleteSelected(List<VFile> files) async {
     if (files.isEmpty) return;
@@ -1166,11 +1186,8 @@ class _LibraryPageState extends State<LibraryPage> {
 
   /// Esc：优先退多选，其次清空搜索。
   void _escape() {
-    if (_selectMode) {
-      setState(() {
-        _selectMode = false;
-        _selected.clear();
-      });
+    if (_selectMode || _selected.isNotEmpty || _current >= 0) {
+      _clearSelection();
       return;
     }
     if (_query.isNotEmpty) {
@@ -1192,11 +1209,7 @@ class _LibraryPageState extends State<LibraryPage> {
       canPop: !_selectMode,
       onPopInvokedWithResult: (bool didPop, Object? result) {
         if (didPop || !_selectMode) return;
-        setState(() {
-          _selectMode = false;
-          _dragSelecting = false;
-          _selected.clear();
-        });
+        _clearSelection();
       },
       child: Column(
         children: <Widget>[
@@ -1467,12 +1480,26 @@ class _LibraryPageState extends State<LibraryPage> {
             child: ClipRect(child: content),
           )
         : content;
+    // 点空白清空选择（2026-12-02 用户要求）。
+    //
+    // **挂在页面内边距外面**：左右各 16dp 的边距也是用户眼里的「空白」，
+    // 挂在里层（包 content）就漏掉这两条竖带。
+    //
+    // **必须 opaque**：列表内部的空白靠 Scrollable 自身的 opaque 手势层
+    // 就能命中，但**左右各 16dp 的页面边距**没有任何子组件，deferToChild
+    // 时那条竖带的事件到不了这里（实测：去掉 opaque 后边距用例变红）。
+    // opaque 只改命中测试，不进手势竞技场，行的单击/双击/右键/长按不受影响。
+    final Widget blankAware = Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: _onBlankTap,
+      child: clipped,
+    );
     // 表格模式（Windows）：列表上方加一行表头，点列头排序。
     //
     // 只补表头这一层，行内容仍是原来的 `_row`——不动已有的封面加载、
     // 拖选、多选、键盘当前项这些行为，避免把 826 条测试依赖的东西改坏。
     final Widget body = !_tableMode
-        ? clipped
+        ? blankAware
         : Column(
             children: <Widget>[
               // 表头与列表**必须套同一层内边距**，否则左边界差 16dp、
@@ -1495,7 +1522,7 @@ class _LibraryPageState extends State<LibraryPage> {
                   forcedWidths: _listColumnWidths(),
                 ),
               ),
-              Expanded(child: clipped),
+              Expanded(child: blankAware),
             ],
           );
     // 常显滚动条（0.3.19）。
@@ -2006,6 +2033,47 @@ class _LibraryPageState extends State<LibraryPage> {
     }
   }
 
+  /// 点击列表空白处 → 清空选择（2026-12-02 用户要求）。
+  ///
+  /// 「空白」= 最后一行下方那块没有条目的区域（曲目不满一屏时的下半屏）。
+  /// 这是资源管理器 / iTunes 的通用习惯：点空白就是「取消选择」。
+  ///
+  /// ## 为什么用 Listener 而不是 GestureDetector
+  ///
+  /// 行用 `InkWell` 且同时挂了 `onTap` + `onDoubleTap`。在外面再套一个带
+  /// `onTap` 的 GestureDetector 会进入**同一个手势竞技场**，把双击判定拖慢
+  /// 甚至吃掉（这正是 0.3.x 反复踩过的坑）。`Listener` 不参与竞技场，
+  /// 只旁观指针事件，行的单击 / 双击 / 右键 / 长按一个字都不受影响。
+  ///
+  /// ## 判定方式：反算行号，而不是看命中路径
+  ///
+  /// 与 [_onDragSelectMove] 用同一套几何（列表 RenderBox + 滚动偏移 ÷ 行高）。
+  /// 行号越界即空白。**不能靠「命中路径里有没有行组件」判断**：InkWell 是
+  /// deferToChild，行内的空白缝隙同样会漏到外层，那种判法会误清。
+  ///
+  /// 只认左键：右键要点出上下文菜单，不能顺手把选择清掉（菜单里的
+  /// 「查看详情 / 编辑」正是针对当前选中行的）。
+  void _onBlankTap(PointerDownEvent event) {
+    if (event.buttons != kPrimaryButton) return;
+    if (_selected.isEmpty && _current < 0 && !_selectMode) return;
+    final RenderBox? listBox =
+        _listKey.currentContext?.findRenderObject() as RenderBox?;
+    if (listBox == null || !listBox.attached) return;
+    final Offset local = listBox.globalToLocal(event.position);
+    // 左右页面内边距（各 16dp）在列表框外，但用户眼里同样是空白 → 直接清。
+    if (local.dx < 0 || local.dx >= listBox.size.width) {
+      _clearSelection();
+      return;
+    }
+    // 纵向越界（表头上方等）不属于列表区域，交给原主。
+    if (local.dy < 0) return;
+    final double contentY = local.dy + _scrollController.offset;
+    final int index = (contentY / _rowExtent).floor();
+    // 落在某一行上 → 什么都不做，让 InkWell 正常处理。
+    if (index >= 0 && index < _shown.length) return;
+    _clearSelection();
+  }
+
   /// 选中操作条的整体内边距。
   ///
   /// 用户 2026-10-30 要求「向上调整 0.5CM」：加在下内边距上而不是把整条平移
@@ -2043,10 +2111,7 @@ class _LibraryPageState extends State<LibraryPage> {
           ),
           const Spacer(),
           TextButton(
-            onPressed: () => setState(() {
-              _selectMode = false;
-              _selected.clear();
-            }),
+            onPressed: _clearSelection,
             child: const Text('关闭'),
           ),
           const SizedBox(width: 6),
