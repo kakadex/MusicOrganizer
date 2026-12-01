@@ -1535,10 +1535,31 @@ class _LibraryPageState extends State<LibraryPage> {
     //
     // 用同一个 [_scrollController]：Scrollbar 自己不去找 ScrollPosition，
     // 它认的是 controller 上挂着的那个，换一个就变成「拖不动」。
-    final Widget scrollable = Scrollbar(
-      controller: _scrollController,
-      thumbVisibility: true,
-      child: body,
+    //
+    // ## 为什么要关掉 Flutter 自带的滚动条（0.3.25）
+    //
+    // 用户 2026-12-01 截图反馈「鼠标滚轮上下滚动的时候出现两个滚动条」，并圈
+    // 出列表右缘那两条并排的竖条。
+    //
+    // 根因：**Flutter 在 Windows / macOS / Linux 下会自动给竖直列表套一层
+    // Scrollbar**（见 `material/app.dart` 的 `MaterialScrollBehavior
+    // .buildScrollbar`：`case TargetPlatform.windows: return Scrollbar(...)`），
+    // 而这里又手动包了一层 —— 两层同时画，就是两条。
+    //
+    // 探针实测（test/app 下临时用例，已删）：
+    // - 测试默认平台 → `Scrollbar` 1 个（不会复现，因为默认平台不是 Windows）
+    // - 显式 `platform: TargetPlatform.windows` → **2 个**
+    //   （`thumbVisibility=true` 是这层，`thumbVisibility=null` 是 Flutter 那层）
+    //
+    // 保留这层、关掉自带那层：常显滚动条（`thumbVisibility: true`）是 0.3.19
+    // 的用户需求，Flutter 自带那层是「滚动时才出现」的，留着反而多头管。
+    final Widget scrollable = ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+      child: Scrollbar(
+        controller: _scrollController,
+        thumbVisibility: true,
+        child: body,
+      ),
     );
     // 右侧常驻详情栏（0.3.24）。
     //

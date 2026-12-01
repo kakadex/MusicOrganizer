@@ -1,16 +1,16 @@
-MusicOrganizer v0.3.24 分发包（本地直发，非官方发布页）
+MusicOrganizer v0.3.25 分发包（本地直发，非官方发布页）
 ====================================================
 
 构建时间：2026-12-01
-版本：0.3.24（build 240，版本戳 0.3.24-99Z1TK）
+版本：0.3.25（build 241，版本戳 0.3.25-7RU658）
 说明：本目录用于直接发给他人使用，官方发布以 Gitee / GitHub Releases 为准。
 
 文件
 ----
-MusicOrganizer-0.3.24-windows-x64.zip          Windows 桌面版（解压后运行 musicorganizer.exe）
-MusicOrganizer-0.3.24-android-arm64-v8a.apk    安卓 64 位（绝大多数现代手机）
-MusicOrganizer-0.3.24-android-x86_64.apk       安卓 x86_64（少数 Intel 平板 / 模拟器）
-MusicOrganizer-0.3.24-android-armeabi-v7a.apk  安卓 32 位（老旧设备）
+MusicOrganizer-0.3.25-windows-x64.zip          Windows 桌面版（解压后运行 musicorganizer.exe）
+MusicOrganizer-0.3.25-android-arm64-v8a.apk    安卓 64 位（绝大多数现代手机）
+MusicOrganizer-0.3.25-android-x86_64.apk       安卓 x86_64（少数 Intel 平板 / 模拟器）
+MusicOrganizer-0.3.25-android-armeabi-v7a.apk  安卓 32 位（老旧设备）
 SHA256SUMS.txt                                 以上文件的 SHA-256 校验和
 
 安装 / 使用
@@ -26,12 +26,12 @@ Android：允许「未知来源」后安装对应 ABI 的 APK。
 
 本版变化
 --------
-桌面端新增右侧常驻详情栏：窗口够宽时，列表右边固定一块区域，选中哪首歌
-就直接显示它的歌手、专辑、年份、流派、文件名、路径、大小、有无封面与歌词，
-并带「编辑标签 / 播放 / 归类到歌手目录」三个按钮。切换选中内容跟着换；
-窗口拖窄到约 920 以下时侧栏自动隐藏，把空间还给列表。
+修好列表右缘出现两条滚动条：以前用滚轮上下滚动时，列表右边会并排出现
+两条竖条。原因是程序自己画了一条常显的滚动条，而 Windows 上 Flutter 框架
+又自动加了一条（默认「滚动时才冒出来」那个），两层同时画就是两条。
+现在保留常显那条、关掉框架自动加的那条。
 
-原来的「右键 → 查看详情」弹窗仍然保留，两种方式都能用。
+滚动条仍然一直可见，拖动也照旧。
 
 本版只影响 Windows 端，手机端界面与操作不变。
 
