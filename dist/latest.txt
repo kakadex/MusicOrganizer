@@ -1,12 +1,12 @@
-version=0.3.23
-tag=v0.3.23
+version=0.3.24
+tag=v0.3.24
 # 下载直链走 Gitee（国内实测 ~1.8MB/s，够快）。每个新版本号是全新 URL，
 # 不存在「重传覆盖后 CDN 还吐旧包」的问题——那个坑只在同名文件重传时出现。
-apk=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.23/MusicOrganizer-0.3.23-android-arm64-v8a.apk
+apk=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.24/MusicOrganizer-0.3.24-android-arm64-v8a.apk
 size=20517010
-sha256=e5794493b46e1d37f4e6ec240e771209b54826670fb15d644a80872ee49b7eb3
-zip=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.23/MusicOrganizer-0.3.23-windows-x64.zip
-zip_size=13118095
-zip_sha256=03f0035a39dbe4f5e119910f3e558123cdd5ac7006e2f8e627fead6f7ac15af4
-page=https://gitee.com/kakadex/MusicOrganizer/releases/v0.3.23
-summary=桌面端：点列表空白处取消选择；双击图标不再开出第二个窗口（不闪、不重开）
+sha256=635350fe0fa245b8bb5dfdf84e020be496598da8919fe28861f9d8aac4096aa6
+zip=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.24/MusicOrganizer-0.3.24-windows-x64.zip
+zip_size=13118375
+zip_sha256=6c76133a1b867128a8926eb92f3a5b242ece0143eb778235ed88e4e0e47ed293
+page=https://gitee.com/kakadex/MusicOrganizer/releases/v0.3.24
+summary=桌面端新增右侧常驻详情栏：选中哪首歌，右边直接显示它的标签与文件信息

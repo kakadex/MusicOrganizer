@@ -46,6 +46,7 @@ import '../lyrics_batch/lyrics_tool_sheet.dart';
 import '../tag_batch/batch_edit.dart';
 import '../tag_batch/clear_all_tags.dart';
 import '../tag_batch/zh_convert.dart';
+import 'detail_side_panel.dart';
 import 'preview_sheet.dart';
 
 /// 曲库页：搜索 + 筛选 + 排序 + 多选 + 批量匹配。
@@ -1534,11 +1535,45 @@ class _LibraryPageState extends State<LibraryPage> {
     //
     // 用同一个 [_scrollController]：Scrollbar 自己不去找 ScrollPosition，
     // 它认的是 controller 上挂着的那个，换一个就变成「拖不动」。
-    return Scrollbar(
+    final Widget scrollable = Scrollbar(
       controller: _scrollController,
       thumbVisibility: true,
       child: body,
     );
+    // 右侧常驻详情栏（0.3.24）。
+    //
+    // **必须包住「表头 + 列表」整块**：只包列表的话，表头仍按全宽铺开，
+    // 而列表窄了 300dp，列头与数据行立刻错位 —— 这正是 0.3.20 修过的
+    // 「表头与行各算一遍宽度」那类结构性问题，不能重犯。
+    //
+    // 窗口太窄时自动隐藏：1280 窗口扣掉 300 还剩 980，够用；但用户可能把
+    // 窗口拖到很窄，那时侧栏会把列表挤到没法看，所以给一个下限。
+    if (!_showDetailPanel) return scrollable;
+    return Row(
+      children: <Widget>[
+        Expanded(child: scrollable),
+        DetailSidePanel(
+          entry: _currentEntry,
+          onEditTags: _editTagsFromPanel,
+          onPlay: _playEntry,
+          onClassify: (Entry e) {
+            final VFile? f = e.file;
+            if (f != null) _classifyToArtist(f);
+          },
+        ),
+      ],
+    );
+  }
+
+  /// 是否显示右侧详情栏。
+  ///
+  /// 三个条件全满足才显示：桌面端、表格模式（手机保持原样）、窗口够宽。
+  /// 窗口宽度阈值 = 侧栏宽 + 列表最小可用宽（约 620）。
+  bool get _showDetailPanel {
+    if (!Repo.isDesktop) return false;
+    if (!_tableMode) return false;
+    final double w = MediaQuery.maybeOf(context)?.size.width ?? 0;
+    return w >= DetailSidePanel.kDetailPanelWidth + 620;
   }
 
   /// 是否用表格模式（带表头）。只有桌面开；手机保持原列表。
@@ -1584,10 +1619,16 @@ class _LibraryPageState extends State<LibraryPage> {
   /// 实际可摆放的宽度多 32，末列被挤出右边界、表头与行又对不上。
   ///
   /// 表头用的是同一个函数，所以两边输入一致。
+  ///
+  /// **右侧详情栏（0.3.24）占掉的宽度也必须扣**：不扣的话列宽按全宽算出
+  /// 来，而实际可摆放少了 300，整行溢出正好 300 像素（实测报
+  /// `RenderFlex overflowed by 300 pixels`）。这条与上面那 32 是同一类错误
+  /// ——「算宽度的地方不知道旁边还站着东西」。
   double _listAvailableWidth() {
     final double w = MediaQuery.maybeOf(context)?.size.width ?? 0;
     if (!Repo.isDesktop) return w;
-    final double inner = w - _desktopPagePad * 2;
+    double inner = w - _desktopPagePad * 2;
+    if (_showDetailPanel) inner -= DetailSidePanel.kDetailPanelWidth;
     return inner > 0 ? inner : 0;
   }
 
@@ -2317,6 +2358,17 @@ class _LibraryPageState extends State<LibraryPage> {
     Repo.instance.setSetting('sort_key', _sort);
     Repo.instance.setSetting('sort_desc', _desc);
     _applyFilter();
+  }
+
+  /// 侧栏「编辑标签」：打开编辑器，回来若改过就刷新列表。
+  ///
+  /// 与弹窗版 `_showDetail` 里的同名按钮逻辑一致；抽出来是因为侧栏没有
+  /// `BuildContext` 的 pop 语义，直接复用会多一层无用的 Navigator 调用。
+  Future<void> _editTagsFromPanel(Entry e) async {
+    final VFile? f = e.file;
+    if (f == null) return;
+    final bool? changed = await EditorPage.show(context, f);
+    if (changed == true && mounted) _applyFilter();
   }
 
   void _showDetail(Entry e) {

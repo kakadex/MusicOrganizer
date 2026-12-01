@@ -1,16 +1,16 @@
-MusicOrganizer v0.3.23 分发包（本地直发，非官方发布页）
+MusicOrganizer v0.3.24 分发包（本地直发，非官方发布页）
 ====================================================
 
 构建时间：2026-12-01
-版本：0.3.23（build 239，版本戳 0.3.23-AC4WCB）
+版本：0.3.24（build 240，版本戳 0.3.24-99Z1TK）
 说明：本目录用于直接发给他人使用，官方发布以 Gitee / GitHub Releases 为准。
 
 文件
 ----
-MusicOrganizer-0.3.23-windows-x64.zip          Windows 桌面版（解压后运行 musicorganizer.exe）
-MusicOrganizer-0.3.23-android-arm64-v8a.apk    安卓 64 位（绝大多数现代手机）
-MusicOrganizer-0.3.23-android-x86_64.apk       安卓 x86_64（少数 Intel 平板 / 模拟器）
-MusicOrganizer-0.3.23-android-armeabi-v7a.apk  安卓 32 位（老旧设备）
+MusicOrganizer-0.3.24-windows-x64.zip          Windows 桌面版（解压后运行 musicorganizer.exe）
+MusicOrganizer-0.3.24-android-arm64-v8a.apk    安卓 64 位（绝大多数现代手机）
+MusicOrganizer-0.3.24-android-x86_64.apk       安卓 x86_64（少数 Intel 平板 / 模拟器）
+MusicOrganizer-0.3.24-android-armeabi-v7a.apk  安卓 32 位（老旧设备）
 SHA256SUMS.txt                                 以上文件的 SHA-256 校验和
 
 安装 / 使用
@@ -26,13 +26,12 @@ Android：允许「未知来源」后安装对应 ABI 的 APK。
 
 本版变化
 --------
-桌面端两处：
-1. 点列表最后一行下方的空白处即可取消选择（左右页面边距同样生效）；
-   只认左键，右键仍留给上下文菜单。
-2. 双击图标不再开出第二个窗口：已有窗口时再启动只会把它提到前台，
-   不会闪出一个新窗口再消失。
+桌面端新增右侧常驻详情栏：窗口够宽时，列表右边固定一块区域，选中哪首歌
+就直接显示它的歌手、专辑、年份、流派、文件名、路径、大小、有无封面与歌词，
+并带「编辑标签 / 播放 / 归类到歌手目录」三个按钮。切换选中内容跟着换；
+窗口拖窄到约 920 以下时侧栏自动隐藏，把空间还给列表。
 
-顺带修好：按 Esc 或点底部「关闭」退出多选后，界面上不再残留一行蓝色高亮。
+原来的「右键 → 查看详情」弹窗仍然保留，两种方式都能用。
 
 本版只影响 Windows 端，手机端界面与操作不变。
 
