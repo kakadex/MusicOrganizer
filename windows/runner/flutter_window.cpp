@@ -120,7 +120,6 @@ bool FlutterWindow::OnCreate() {
 
   // Accept files and folders dragged onto this window (enables WM_DROPFILES).
   DragAcceptFiles(GetHandle(), TRUE);
-
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
   });

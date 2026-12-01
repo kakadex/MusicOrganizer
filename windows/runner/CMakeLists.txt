@@ -9,6 +9,7 @@ project(runner LANGUAGES CXX)
 add_executable(${BINARY_NAME} WIN32
   "flutter_window.cpp"
   "main.cpp"
+  "single_instance.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
@@ -40,7 +41,8 @@ target_compile_options(${BINARY_NAME} PRIVATE "/utf-8")
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 # shell32：SHParseDisplayName / SHOpenFolderAndSelectItems（资源管理器定位，0.3.19）
 # ole32：CoTaskMemFree 释放 shell 分配的 PIDL
-target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib" "shell32.lib" "ole32.lib")
+# propsys：PropVariantInit / PropVariantClear（跳转列表写 PKEY_Title，P3）
+target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib" "shell32.lib" "ole32.lib" "propsys.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.

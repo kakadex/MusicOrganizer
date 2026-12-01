@@ -22,6 +22,20 @@ Future<void> main(List<String> args) async {
   // 桌面端双击音频时，系统把文件路径作为启动参数传进来（安卓走 intent，不用这个）
   ExternalOpen.rememberLaunchArgs(args);
   WidgetsFlutterBinding.ensureInitialized();
+
+  // 单实例（P3，2026-12-02）：判定在**原生层**做（`windows/runner/main.cpp`
+  // 的 `single_instance::Acquire()`），不在这里。
+  //
+  // ## 为什么从 Dart 挪走（2026-12-02 用户实测后重做）
+  //
+  // 第一版用 `windows_single_instance` 包在 Dart 里判定。用户实测反馈：
+  // 「第二个窗口出来大概 2 秒又消失了」——因为 Flutter 的原生窗口在
+  // `wWinMain` 里**早就创建并显示了**，Dart 的 `main()` 要等引擎起来才跑，
+  // 那时窗口已经闪在屏幕上了，再 `exit(0)` 就是「闪一下消失」。
+  //
+  // 正确的层次是在创建窗口**之前**判定：命中已有实例就直接返回，
+  // 窗口根本不会被创建，用户看不到任何闪烁。
+
   // 全局错误处理：记日志 + 弹崩溃页，别让 app 直接崩掉。
   //
   // 同一个异常可能被框架回调与平台回调各送一次（尤其异步 Zone 里的），不去重
@@ -65,8 +79,7 @@ Future<void> main(List<String> args) async {
 
   try {
     await Log.init();
-    final Repo repo = Repo.instance;
-    // 桌面端：系统目录选择器要在 init **之前**挂上——init 里恢复上次目录时
+    final Repo repo = Repo.instance;    // 桌面端：系统目录选择器要在 init **之前**挂上——init 里恢复上次目录时
     // 可能就要用它，晚了会出现「该选目录却没有选择器」。
     if (Repo.isDesktop) {
       Repo.desktopDirectoryPicker = () => getDirectoryPath();
