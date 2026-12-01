@@ -287,11 +287,42 @@ void main() {
     expect(find.textContaining('已选'), findsNothing);
   });
 
-  testWidgets('Ctrl+F 聚焦搜索框', (WidgetTester tester) async {
+  // ───────────────────────────────────────────────────────────────────
+  // Ctrl+F / Ctrl+A：**必须套壳层测**，否则是假绿。
+  //
+  // 历史（2026-12-01 用户实测）：「Ctrl+A 失效，没反应；Ctrl+F 无反应，
+  // 多次也没反应」。根因是壳层 `shell.dart` 与曲库页**各有**
+  // `Focus(autofocus: true)`，两层争焦点时页面内那层 `CallbackShortcuts`
+  // 整片失效。
+  //
+  // 原来这条用例只 pump 了 `LibraryPage`、**没套壳层**，正好落在没有竞争的
+  // 场景，所以一直绿着而真机不能用。下面改成模拟真实的两层结构：
+  // 外面也放一个带 autofocus + CallbackShortcuts 的壳。
+  // ───────────────────────────────────────────────────────────────────
+  testWidgets('Ctrl+F 聚焦搜索框（带壳层，模拟真实两层 autofocus）',
+      (WidgetTester tester) async {
     final Repo repo = Repo.instance;
     repo.resetForTest();
     seed(repo);
-    await pumpPage(tester);
+    LibraryPage.tableModeOverride = false;
+    addTearDown(() => LibraryPage.tableModeOverride = null);
+
+    // 复刻 shell.dart 的结构：CallbackShortcuts + Focus(autofocus: true)
+    await tester.pumpWidget(MaterialApp(
+      theme: MoTheme.build(MoPalette.light, dark: false),
+      home: CallbackShortcuts(
+        bindings: <ShortcutActivator, VoidCallback>{
+          const SingleActivator(LogicalKeyboardKey.keyO, control: true): () {},
+          const SingleActivator(LogicalKeyboardKey.f5): () {},
+        },
+        child: const Focus(
+          autofocus: true,
+          child: Scaffold(body: LibraryPage()),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
 
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
@@ -299,7 +330,45 @@ void main() {
     await tester.pumpAndSettle();
 
     final EditableText field = tester.widget<EditableText>(find.byType(EditableText));
-    expect(field.focusNode.hasFocus, isTrue);
+    expect(field.focusNode.hasFocus, isTrue,
+        reason: 'Ctrl+F 应聚焦搜索框。这里套了壳层（两层 autofocus），'
+            '与真实结构一致；只 pump LibraryPage 会掩盖该缺陷');
+  });
+
+  testWidgets('Ctrl+A 全选曲目（带壳层）', (WidgetTester tester) async {
+    final Repo repo = Repo.instance;
+    repo.resetForTest();
+    seed(repo);
+    LibraryPage.tableModeOverride = false;
+    addTearDown(() => LibraryPage.tableModeOverride = null);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: MoTheme.build(MoPalette.light, dark: false),
+      home: CallbackShortcuts(
+        bindings: <ShortcutActivator, VoidCallback>{
+          const SingleActivator(LogicalKeyboardKey.keyO, control: true): () {},
+        },
+        child: const Focus(
+          autofocus: true,
+          child: Scaffold(body: LibraryPage()),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+
+    // 先把焦点从搜索框移开：输入框里 Ctrl+A 应该是全选文本，不是全选曲目
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    // 全选后进入多选态：底部出现「已选 N 首」之类的操作条
+    expect(find.textContaining('已选'), findsWidgets,
+        reason: 'Ctrl+A 应进入多选态并显示已选数量');
   });
 
   group('桌面端交互（0.3.7 第一期）', () {

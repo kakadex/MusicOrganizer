@@ -912,7 +912,57 @@ class _LibraryPageState extends State<LibraryPage> {
   ///
   /// 只清缓存，不触发任何匹配——下次进批量流程时全部重新联网查。
   /// 与旧的「忽略上次结果」不同：不再针对选中批，是全局清空。
-  void _clearMatchMemory() {
+  ///
+  /// ## 为什么要加确认框（2026-12-01）
+  ///
+  /// 这是个**不可撤销的破坏性操作**：清掉的是「哪些查过、查到了什么」的
+  /// 记忆，没有备份、没有撤销入口。误点一次，下次批量补标签 / 补封面 /
+  /// 补歌词会**从头联网重查**——几百首的曲库要多花几十分钟，而且平台
+  /// 有速率限制，重查还可能触发冷却。
+  ///
+  /// 以前点一下就直接执行，只在事后弹一句「已清除」。同一菜单里
+  /// 「删除文件」「移出曲库」都有确认，唯独这个没有，属于遗漏。
+  ///
+  /// **清理范围也比菜单标题写的大**：除了续跑队列与匹配记忆，还清了
+  /// 专辑图缓存（[Repo.albumCovers]）。确认框里已如实写明，避免用户
+  /// 以为「只清了查询记录」。
+  Future<void> _clearMatchMemory() async {
+    final bool? go = await showMoSheet<bool>(
+      context,
+      title: '清除全部缓存记忆？',
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(MoKit.pagePad, 4, MoKit.pagePad, 8),
+          child: Text(
+            '会清空以下三类任务的续跑队列与匹配记忆，以及专辑图缓存：\n\n'
+            '· 标签（歌名 / 歌手 / 专辑的联网匹配结果）\n'
+            '· 封面（哪些歌查过、查到哪张）\n'
+            '· 歌词（同上）\n\n'
+            '清完之后，下次批量处理会**从头重新联网查询**，'
+            '曲库越大耗越久，还可能触发平台的速率限制。\n\n'
+            '此操作无法撤销。',
+            style: TextStyle(fontSize: MoKit.fsBody, color: MoKit.sub(context)),
+          ),
+        ),
+      ],
+      footer: Builder(
+        builder: (BuildContext fctx) => Row(
+          children: <Widget>[
+            Expanded(
+              child: MoButton('取消', primary: false,
+                  onPressed: () => Navigator.of(fctx).pop(false)),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: MoButton('确认清除',
+                  onPressed: () => Navigator.of(fctx).pop(true)),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (go != true || !mounted) return;
+
     final MatchRunner? runner = Repo.instance.runner;
     runner?.queue?.clear();
     runner?.memory?.clear();
@@ -926,9 +976,6 @@ class _LibraryPageState extends State<LibraryPage> {
   Widget build(BuildContext context) {
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
-        // Ctrl+F 聚焦搜索；Ctrl+A 全选（先进多选态）；Esc 退多选 / 清空搜索
-        const SingleActivator(LogicalKeyboardKey.keyF, control: true): AppFocus.focusSearch,
-        const SingleActivator(LogicalKeyboardKey.keyA, control: true): _selectAll,
         const SingleActivator(LogicalKeyboardKey.escape): _escape,
         // 桌面键盘（0.3.18 P0）：Windows 资源管理器口径。
         // 只挂桌面——安卓没有物理键盘，挂上去也不会触发，但为了路径干净
@@ -937,8 +984,24 @@ class _LibraryPageState extends State<LibraryPage> {
           // ↑↓ 移动当前项（不是滚屏：焦点行跟随，列表再滚过去）
           const SingleActivator(LogicalKeyboardKey.arrowDown): () => _moveCurrent(1),
           const SingleActivator(LogicalKeyboardKey.arrowUp): () => _moveCurrent(-1),
+          // Home / End 跳首尾
           const SingleActivator(LogicalKeyboardKey.home): () => _jumpCurrent(0),
           const SingleActivator(LogicalKeyboardKey.end): () => _jumpCurrent(-1),
+          // Tab / Shift+Tab 也移动当前项（2026-12-01 用户第三次反馈后统一）。
+          //
+          // **为什么之前 Tab 看不到蓝色**：Tab 默认走 Flutter 的**焦点遍历**
+          // （在控件间转移 focus），根本不经过本页的 `_current` 状态，所以
+          // `rowCurrent` 那套蓝底对 Tab 完全无效——我前两轮改的都是方向键
+          // 那条路径，方向改了三次，Tab 一次都没碰到。
+          //
+          // 现在把 Tab 也接到同一个 `_moveCurrent`：两个键走**同一条路径、
+          // 同一个状态、同一个蓝底**，用户看到的选中目标与颜色自然统一。
+          //
+          // 吞掉默认遍历（`CallbackShortcuts` 命中后不再冒泡），否则焦点还会
+          // 同时跳走，出现「蓝在这一行、焦点在另一处」的双重状态。
+          const SingleActivator(LogicalKeyboardKey.tab): () => _moveCurrent(1),
+          const SingleActivator(LogicalKeyboardKey.tab, shift: true): () =>
+              _moveCurrent(-1),
           // Enter = 打开编辑器（等同右键「编辑标签」）
           const SingleActivator(LogicalKeyboardKey.enter): _openCurrent,
           const SingleActivator(LogicalKeyboardKey.numpadEnter): _openCurrent,
@@ -948,34 +1011,67 @@ class _LibraryPageState extends State<LibraryPage> {
           const SingleActivator(LogicalKeyboardKey.f2): _renameCurrent,
           // Delete = 移出曲库（不动文件，需确认）
           const SingleActivator(LogicalKeyboardKey.delete): _removeCurrent,
+          // ⚠️ Ctrl+F / Ctrl+A 不在这里，见 [_LibraryShortcutHook]。
+          // `CallbackShortcuts` 要求「焦点在本 widget 的后代」才生效，而
+          // 壳层（shell.dart）也有一层 `Focus(autofocus: true)`，两层争焦点时
+          // 这层绑定会整片失效——实测 Ctrl+F / Ctrl+A 真机完全没反应。
         },
       },
       // 整页先接住焦点，快捷键才能在没点任何控件时生效（点搜索框后仍向上冒泡）
-      child: Focus(autofocus: true, child: _build(context)),
+      child: _LibraryShortcutHook(
+        onFind: AppFocus.focusSearch,
+        onSelectAll: _selectAll,
+        child: Focus(autofocus: true, child: _build(context)),
+      ),
     );
   }
 
-  // ---- 桌面键盘：当前项（Windows 资源管理器口径）----
+  // ---- 桌面键盘：当前项 ----
   //
-  // 「当前项」与「多选」是两件事：
-  // - 当前项 = 键盘光标所在行（有焦点框），上下键移动它；
-  // - 选中 = 真正被勾上的条目（Ctrl+点击 / 空格范围选）。
-  // Windows 里按 ↓ 只是移动光标、不改变选择；要选中得按空格。
-  // 这里保持同样的语义，避免「按一下 ↓ 就选中一首」这种反直觉行为。
+  // ## 为什么「当前项」与「选中」合并成一个状态（2026-12-01 用户反馈）
+  //
+  // 用户原话：「单击选中一个目标后，TAB 选中一个目标，会出现两个目标，
+  // 这两个应该是统一的，**以后选中的那个为准，不应该同时出现两个选中**」。
+  //
+  // 原设计照搬 Windows 资源管理器的两套状态：
+  // - `_current` = 键盘光标（画焦点框）
+  // - `_selected` = 真正勾选的条目（画底色）
+  // 资源管理器确实有「光标」和「选中」两个概念，靠**不同视觉**区分。
+  //
+  // 但本应用把两者的底色统一成了同一种蓝（§七、§八两轮改动），于是
+  // **两个状态长得一模一样**，用户看到的就是「两个选中」。
+  // 视觉已经统一，状态就不该再分两套 —— 这是本轮合并的直接原因。
+  //
+  // 现在的规则（唯一真源）：
+  // - 移动当前项（↓ / ↑ / Tab / Shift+Tab / Home / End）→ **同时把选中也移过去**
+  // - 单击一行 → 同上，两者一起定位
+  // - Ctrl+点击 / Shift+点击 → 才进入真正的多选（多行同时选中）
+  //
+  // 也就是说：**非多选态下，永远只有一行是「选中」，不存在第二个蓝底**。
 
   /// 当前项在 `_shown` 里的下标（-1 = 还没定位）。
   int _current = -1;
 
   /// 移动当前项并让它可见。
   ///
-  /// 用 `_rowExtent` 反算滚动位置，与 [ListView.itemExtent] 一致。
+  /// 多选态（Ctrl 已选多行）下**只移动光标、不改选择**：那时用户是在
+  /// 已有的一批里调整落点，清掉他的多选会让人恼火。
   void _moveCurrent(int delta) {
     if (_shown.isEmpty) return;
     int next = _current < 0 ? (delta > 0 ? 0 : _shown.length - 1) : _current + delta;
     if (next < 0) next = 0;
     if (next >= _shown.length) next = _shown.length - 1;
     if (next == _current) return;
-    setState(() => _current = next);
+    setState(() {
+      _current = next;
+      // 非多选态：选中跟着走，界面上始终只有一个蓝底
+      if (!_selectMode) {
+        _lastTapIndex = next;
+        _selected
+          ..clear()
+          ..add(_shown[next].docId);
+      }
+    });
     _scrollCurrentIntoView();
   }
 
@@ -983,7 +1079,15 @@ class _LibraryPageState extends State<LibraryPage> {
   void _jumpCurrent(int index) {
     if (_shown.isEmpty) return;
     final int next = index < 0 ? _shown.length - 1 : index;
-    setState(() => _current = next);
+    setState(() {
+      _current = next;
+      if (!_selectMode) {
+        _lastTapIndex = next;
+        _selected
+          ..clear()
+          ..add(_shown[next].docId);
+      }
+    });
     _scrollCurrentIntoView();
   }
 
@@ -1626,16 +1730,27 @@ class _LibraryPageState extends State<LibraryPage> {
               }
             : null,
         onDoubleTap: Repo.isDesktop ? () => _playEntry(e) : null,
+        // 交替行底色：只在表格模式下按行号奇偶给。手机端不启用。
+        zebra: _tableMode && rowIndex.isOdd,
+        // 键盘当前项：与单击选中用同一个蓝底（用户 2026-12-01 要求统一）。
+        // 底色必须在 SongRow 内部画——它自己有不透明背景，外面套一层会被盖住。
+        rowCurrent: current,
       ),
     );
-    if (!current) return row;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border.all(color: MoKit.primary(context), width: 1.2),
-        borderRadius: BorderRadius.circular(MoKit.radiusRow),
-      ),
-      child: row,
-    );
+    // ── 当前项不再额外画描边（2026-12-01 用户第三次反馈后彻底统一）──
+    //
+    // 演进过程（三次反馈，每次都在缩小差异）：
+    // ① 最初：当前项只画 1.2px 边框、无底色 → 落在深色条纹上看不见
+    // ② 上一轮：当前项也铺蓝底 + 保留描边 → 用户仍说「两个选中」
+    // ③ 本轮：**状态合并**（移动当前项 = 移动选中），描边也去掉
+    //
+    // 为什么描边必须去掉：状态合并后，`current` 与 `selected` 永远指向
+    // 同一行，再画一圈描边就变成「同一行上有两种标记」，视觉上仍是
+    // 「两个东西」。用户要的是**完全统一**，所以只保留一个蓝底。
+    //
+    // 底色由 SongRow 内部的 `selected || rowCurrent` 统一画（见 ui_kit），
+    // 这里不再叠加任何装饰。
+    return row;
   }
 
   /// 桌面端行点击：普通点击 = **只选中**，Ctrl+点击 = 切换选中（自动进
@@ -1695,9 +1810,14 @@ class _LibraryPageState extends State<LibraryPage> {
   ///
   /// **不置 `_selectMode`**：多选态只由 Ctrl/Shift 或长按进入。若在此处置
   /// true，行首会冒出复选框、底部弹出批量操作条——那是多选语义，不是单击。
+  ///
+  /// **同时更新 `_current`**（2026-12-01 合并状态）：单击与键盘当前项必须
+  /// 指向同一行，否则点完 A 再按 Tab，B 会亮起来、A 还亮着——就是用户说的
+  /// 「同时出现两个选中」。
   void _selectOnly(Entry e, int index) {
     setState(() {
       _lastTapIndex = index;
+      _current = index;
       _selected
         ..clear()
         ..add(e.docId);
@@ -1978,11 +2098,15 @@ class _LibraryPageState extends State<LibraryPage> {
         ),
         MoTile(
           title: '清除全部缓存记忆',
-          subtitle: '清空标签 / 封面 / 歌词的续跑队列与匹配记忆，下次全部重新查',
+          // 副标题必须如实写明范围：实际还清了专辑图缓存，
+          // 只说「续跑队列与匹配记忆」会让人以为没动图片。
+          subtitle: '清空标签 / 封面 / 歌词的匹配记忆与专辑图缓存，下次全部重新查；不可撤销',
           icon: Icons.refresh,
-          onTap: () {
+          onTap: () async {
+            // 面板先关，再弹确认框。不先关的话确认框会叠在菜单上面，
+            // 关掉确认框后菜单还停在那里，操作路径很别扭。
             Navigator.of(context).pop();
-            _clearMatchMemory();
+            await _clearMatchMemory();
           },
         ),
         MoTile(
@@ -2242,6 +2366,8 @@ class _CoverRow extends StatefulWidget {
     required this.onPhoneTap,
     this.onDesktopTap,
     this.onPointerDown,
+    this.zebra = false,
+    this.rowCurrent = false,
     required this.onLongPress,
     this.onSecondaryTapUp,
     this.onDoubleTap,
@@ -2265,6 +2391,12 @@ class _CoverRow extends StatefulWidget {
   /// 桌面端「指针按下」（绕过双击判定的 300ms 延迟，见 `SongRow.onPointerDown`）。
   /// null = 不启用（手机端）。
   final VoidCallback? onPointerDown;
+
+  /// 交替行底色（斑马纹）：表格模式下偶数行为 true，手机端 false。
+  final bool zebra;
+
+  /// 键盘「当前项」：与单击选中同一个蓝底（用户 2026-12-01 要求统一）。
+  final bool rowCurrent;
   final VoidCallback onLongPress;
   /// 右键弹菜单（桌面端）；null = 无此行为（手机端）。
   final void Function(TapUpDetails details)? onSecondaryTapUp;
@@ -2421,6 +2553,8 @@ class _CoverRowState extends State<_CoverRow> {
           : widget.onPhoneTap,
       onLongPress: widget.onLongPress,
       onPointerDown: widget.onPointerDown,
+      zebra: widget.zebra,
+      rowCurrent: widget.rowCurrent,
       onSecondaryTapUp: widget.onSecondaryTapUp,
       onDoubleTap: widget.onDoubleTap,
       compact: widget.compact,
@@ -2525,4 +2659,108 @@ class _CoverRowState extends State<_CoverRow> {
     return '${d.year}-${two(d.month)}-${two(d.day)} '
         '${two(d.hour)}:${two(d.minute)}';
   }
+}
+
+/// 曲库页的**全局**快捷键钩子（Ctrl+F / Ctrl+A）。
+///
+/// ## 为什么不能只靠 `CallbackShortcuts`（2026-12-01 用户实测）
+///
+/// `CallbackShortcuts` 的文档写着「If a **descendant** of this widget has
+/// focus, and a key is pressed...」——**依赖焦点落在它的后代上**。
+///
+/// 而本应用有两层 `Focus(autofocus: true)`：
+/// - 壳层 `shell.dart` → 绑 Ctrl+O / Ctrl+Z / F5 / Ctrl+,
+/// - 曲库页 → 绑 Ctrl+F / Ctrl+A / Esc / ↑↓ / Enter / F2 / Delete
+///
+/// 两层都要 autofocus 时互相抢，**实测两边会整片失效**：
+///
+/// | 结构 | 内层 Ctrl+F | 外层 Ctrl+O |
+/// |---|---|---|
+/// | 只有内层 | ✅ 触发 | — |
+/// | 外层 + 内层 | ❌ 不触发 | ❌ 不触发 |
+///
+/// 用户实测反馈：「Ctrl+A 失效，没反应；Ctrl+F 无反应，多次也没反应」。
+///
+/// ## 为什么测试一直是绿的（假绿）
+///
+/// 既有用例 `widget_library_test.dart` 的「Ctrl+F 聚焦搜索框」只 pump 了
+/// `LibraryPage`，**没有套壳层**——正好落在上表第一行「只有内层」的场景，
+/// 所以它一直通过。**测试环境比真实环境少一层，这就是假绿的来源。**
+///
+/// ## 现在的做法
+///
+/// 照抄 `_DesktopKeyHook`（菜单栏 F10 / Alt 键）的成熟方案：
+/// `HardwareKeyboard.instance.addHandler` **全局收，焦点在哪都收得到**。
+///
+/// 只处理 Ctrl+F 与 Ctrl+A；其余键一律 `return false` 放行，不干扰
+/// `CallbackShortcuts` 里那些真正依赖焦点的绑定（↑↓ / Enter / F2 等）。
+///
+/// **输入框里不抢**：焦点在搜索框时，Ctrl+A 应该是「全选文本」，
+/// 不该被抢去「全选曲目」——那是 Windows 的通用语义。
+class _LibraryShortcutHook extends StatefulWidget {
+  const _LibraryShortcutHook({
+    required this.onFind,
+    required this.onSelectAll,
+    required this.child,
+  });
+
+  final VoidCallback onFind;
+  final VoidCallback onSelectAll;
+  final Widget child;
+
+  @override
+  State<_LibraryShortcutHook> createState() => _LibraryShortcutHookState();
+}
+
+class _LibraryShortcutHookState extends State<_LibraryShortcutHook> {
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_onKey);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onKey);
+    super.dispose();
+  }
+
+  /// 焦点是否在一个可编辑文本里（输入框 / 搜索框）。
+  ///
+  /// 是的话，Ctrl+A 要留给「全选文本」，Ctrl+F 也不该抢（用户正在打字）。
+  bool get _focusInTextField {
+    final BuildContext? ctx = FocusManager.instance.primaryFocus?.context;
+    if (ctx == null) return false;
+    // EditableText 会提供这个状态；找不到就说明不在输入框里
+    return ctx.findAncestorStateOfType<EditableTextState>() != null;
+  }
+
+  bool _onKey(KeyEvent e) {
+    if (e is! KeyDownEvent) return false;
+    if (!HardwareKeyboard.instance.isControlPressed) return false;
+    // 带 Shift / Alt 的组合不是我们管的（Ctrl+Shift+A 等留给别人）
+    if (HardwareKeyboard.instance.isShiftPressed ||
+        HardwareKeyboard.instance.isAltPressed) {
+      return false;
+    }
+
+    final LogicalKeyboardKey k = e.logicalKey;
+    if (k == LogicalKeyboardKey.keyF) {
+      // 正在输入框里打字时不抢 Ctrl+F：用户可能想用浏览器的查找语义，
+      // 直接跳到搜索框反而打断他。放在外面按才是「我要找歌」。
+      if (_focusInTextField) return false;
+      widget.onFind();
+      return true; // 吞掉，避免再冒泡到别处
+    }
+    if (k == LogicalKeyboardKey.keyA) {
+      // **输入框里绝对不抢**：那里 Ctrl+A 必须全选文本。
+      if (_focusInTextField) return false;
+      widget.onSelectAll();
+      return true;
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

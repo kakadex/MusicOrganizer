@@ -96,6 +96,27 @@ abstract final class MoTheme {
         ),
       ),
       dividerTheme: DividerThemeData(color: p.line, thickness: 0.5, space: 0.5),
+      // ── 可见焦点环（2026-12-01，方案 A2）──────────────────────────
+      //
+      // 以前全仓没有 `focusColor` / 焦点样式（搜出来 0 处），桌面端连按
+      // Tab 完全看不出焦点在哪 —— 方案验收标准 A2 写的是「每个焦点都要
+      // **肉眼可见**的焦点框」。键盘用户没有焦点环等于没法用键盘导航。
+      //
+      // 这里给两层保障，缺一层就会有一类控件看不见焦点：
+      // · focusColor：Material 控件（按钮 / 输入框）获得焦点时的叠色
+      // · 真正的边框由 `MoFocusRing`（ui_kit.dart）画——因为 focusColor
+      //   只是**叠色**，按钮本身是填充色时几乎看不出来
+      //
+      // 用 main 色而不是灰：焦点是「当前操作位置」，要能一眼抓到。
+      //
+      // 注：不再设 `focusTheme:`——当前 Flutter 版本没有这个 ThemeData
+      // 字段（实测 analyze 报 undefined_named_parameter）。
+      focusColor: p.primary,
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: p.primary,
+        selectionColor: p.primarySoft,
+        selectionHandleColor: p.primary,
+      ),
       sliderTheme: SliderThemeData(
         activeTrackColor: p.primary,
         thumbColor: p.primary,

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musicorganizer/app/repo.dart';
 import 'package:musicorganizer/app/theme/mo_theme.dart';
@@ -222,6 +223,117 @@ void main() {
     // 这是 InkWell 挂了 onDoubleTap 的固有行为，与被测逻辑无关。
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
+  });
+
+  // ───────────────────────────────────────────────────────────────────
+  // **Tab 与方向键必须走同一条路径**（2026-12-01 用户第三次反馈）。
+  //
+  // 用户原话：「选中的目标和 TAB 选中的目标应该是统一的，颜色也应该是
+  // 统一的，现在 TAB 选中深色斑马条还是看不到蓝色」。
+  //
+  // 根因（探针实测）：Tab 默认走 Flutter 的**焦点遍历**，在控件之间转移
+  // focus，**根本不经过列表页的 `_current`**。所以我前两轮改的 `rowCurrent`
+  // 蓝底对 Tab 完全无效——方向键能触发，Tab 一次都碰不到。
+  //
+  // 这条用例断言：按 Tab 后，当前行**必须出现与方向键相同的蓝底**。
+  // ───────────────────────────────────────────────────────────────────
+  testWidgets('按 Tab 也产生蓝底（与方向键同一条路径）',
+      (WidgetTester tester) async {
+    seed(Repo.instance);
+    await pumpTable(tester);
+
+    /// 找某个标题所在行的背景色。
+    Color? bgOf(String title) {
+      final Iterable<Widget> cs = tester.widgetList<Widget>(
+        find.ancestor(of: find.text(title), matching: find.byType(Container)),
+      );
+      for (final Widget w in cs) {
+        if (w is Container) {
+          final Decoration? d = w.decoration;
+          if (d is BoxDecoration && d.color != null) return d.color;
+        }
+      }
+      return null;
+    }
+
+    final Color selectedColor = MoPalette.light.rowSelected;
+
+    // 按一次 Tab：应把「当前项」定位到第一行并给出蓝底
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+
+    // 第一行（示例歌名）应变成选中蓝
+    final Color? afterTab = bgOf('示例歌名');
+    expect(afterTab, selectedColor,
+        reason: '按 Tab 后第一行必须是选中蓝（$selectedColor），'
+            '实际是 $afterTab。若为 null 或条纹色，说明 Tab 没走到 '
+            '_current 这条路径——这正是用户说的「TAB 选中看不到蓝色」');
+
+    // 再按一次：蓝底应移到第二行，第一行恢复
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(bgOf('示例歌名'), isNot(selectedColor),
+        reason: 'Tab 移到下一行后，上一行不该还是选中蓝');
+  });
+
+  // ───────────────────────────────────────────────────────────────────
+  // **单击选中 + Tab 选中，界面上只能有一个蓝底**（2026-12-01 用户反馈）。
+  //
+  // 用户原话：「单击选中一个目标后，TAB 选中一个目标，会出现两个目标，
+  // 这两个应该是统一的，**以后选中的那个为准，不应该同时出现两个选中**」。
+  //
+  // 根因：`_selected`（点击）与 `_current`（键盘当前项）是**两个独立状态**，
+  // 各自都画蓝底。点 A 再按 Tab，A 仍留在 `_selected` 里，B 进了 `_current`，
+  // 于是两行同时亮。
+  //
+  // 修法：移动当前项时**同时把选中也移过去**（非多选态下永远只有一行选中）。
+  // ───────────────────────────────────────────────────────────────────
+  testWidgets('单击选中后再按 Tab：只能有一个蓝底，以后选中的为准',
+      (WidgetTester tester) async {
+    seed(Repo.instance);
+    await pumpTable(tester);
+
+    Color? bgOf(String title) {
+      final Iterable<Widget> cs = tester.widgetList<Widget>(
+        find.ancestor(of: find.text(title), matching: find.byType(Container)),
+      );
+      for (final Widget w in cs) {
+        if (w is Container) {
+          final Decoration? d = w.decoration;
+          if (d is BoxDecoration && d.color != null) return d.color;
+        }
+      }
+      return null;
+    }
+
+    final Color selectedColor = MoPalette.light.rowSelected;
+
+    // ① 先单击第一行 → 它应该是蓝
+    await tester.tap(find.text('示例歌名').first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(bgOf('示例歌名'), selectedColor, reason: '单击后该行应变蓝');
+
+    // ② 再按 Tab 移到下一行
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+
+    // ③ 关键断言：把界面上**所有**蓝底行数出来，必须恰好 1 行
+    final int blueCount = tester
+        .widgetList<Container>(find.byType(Container))
+        .where((Container c) {
+          final Decoration? d = c.decoration;
+          return d is BoxDecoration && d.color == selectedColor;
+        })
+        .length;
+
+    expect(blueCount, 1,
+        reason: '界面上只能有 1 个蓝底。实际 $blueCount 个 —— '
+            '若是 2，就是用户说的「单击选中一个、Tab 又选中一个，出现两个目标」');
+
+    // ④ 而且必须是「以最后那次的为准」：蓝在第二行，不在第一行
+    expect(bgOf('示例歌名'), isNot(selectedColor),
+        reason: '按 Tab 后，之前单击选中的行必须让出蓝底（以后选中的为准）');
   });
 }
 

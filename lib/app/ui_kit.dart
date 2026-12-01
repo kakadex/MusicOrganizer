@@ -88,6 +88,49 @@ abstract final class MoKit {
 
   /// 主色的浅底容器（胶囊 / 选中态）。
   static Color soft(BuildContext c) => _palette(c).primarySoft;
+
+  /// 交替行底色（斑马纹）。
+  ///
+  /// 取自 [MoPalette.zebra]（专门的字段，**不是**拿 [MoPalette.line] 调透明度）。
+  ///
+  /// ## 为什么改成了独立字段（2026-12-01，两轮实测）
+  ///
+  /// 第一版：`line.withValues(alpha: 0.35)` → 用户反馈「**太淡**」。
+  /// 补算实际渲染值：浅色板亮度差仅 **7.1**，比选中色（11.1）还淡。
+  ///
+  /// 第二版：alpha 提到 0.65 → 浅色板 14.1，**反而盖过选中色 11.1**，
+  /// 选中行看不出。再扫一遍发现浅色板根本没有可用区间：
+  ///
+  /// | alpha | 浅色板亮度差 | 判定 |
+  /// |---|---|---|
+  /// | 0.35 | 7.1 | 偏淡 |
+  /// | 0.50 | 10.2 | 偏淡 |
+  /// | **0.55** | **11.9** | **已盖过选中色 11.1** |
+  ///
+  /// 根因：`line` 在浅色板只比背景深一点点（#DFE3EC vs #F7F8FB），
+  /// 动态范围不够；而且它的职责注释写着「装饰用，不承担分层职责」，
+  /// 拿它做行分层本来就是误用。
+  ///
+  /// 所以改成**独立的中性灰字段**，明暗两套各自取值（见 palette.dart）。
+  static Color zebra(BuildContext c) => zebraOf(_palette(c));
+
+  /// 交替行底色的**纯函数**形态（不依赖 BuildContext）。
+  ///
+  /// 拆出来是为了可测：`zebra(context)` 只能在 widget 树里调，
+  /// 而「这个颜色与背景的亮度差够不够」是纯算术，不该为了断言它
+  /// 去搭一棵树。测试直接用调色板调这个。
+  static Color zebraOf(MoPalette p) => p.zebra;
+
+  /// 曲目行选中底色（桌面表格专用）。
+  ///
+  /// 与 [soft] 的区别：`soft`（primarySoft）被 26 处共用（按钮禁用、
+  /// chip、滑块轨道、文字选区…），不能为「行选中看不清」这一件事
+  /// 去动它。行选中单独一个色，见 [MoPalette.rowSelected]。
+  static Color rowSelected(BuildContext c) => _palette(c).rowSelected;
+
+  /// 纯函数形态，便于测试直接断言色值关系。
+  static Color rowSelectedOf(MoPalette p) => p.rowSelected;
+
   static Color ok(BuildContext c) => _palette(c).ok;
   static Color warn(BuildContext c) => _palette(c).warn;
   static Color err(BuildContext c) => _palette(c).err;
@@ -231,6 +274,79 @@ class SectionCard extends StatelessWidget {
           ...children,
         ],
       ),
+    );
+  }
+}
+
+/// 给可聚焦控件套一圈**可见焦点框**（2026-12-01，方案 A2）。
+///
+/// ## 为什么要自己画
+///
+/// `ThemeData.focusColor` 只作用于 Material 的**水波纹叠色**——按钮本身是
+/// 填充色时，那层叠色几乎看不出来；`MoTile` / `MoChip` 更是自绘容器。
+/// 方案验收标准 A2 要求「按 3 次 Tab，每个焦点都要**肉眼可见**」，
+/// 光靠主题色达不到。
+///
+/// ## 行为
+///
+/// 只在**键盘导航**时显示（`FocusManager.instance.highlightMode ==
+/// FocusHighlightMode.traditional`）：鼠标点击控件也会让它获得焦点，
+/// 那时画框会显得很吵（Windows 资源管理器同样只在键盘操作时画框）。
+///
+/// 边框画在**外面**（`Stack` + `Positioned.fill`），不占布局空间，
+/// 套上去不会把原有尺寸撑大、不会引起错位。
+class MoFocusRing extends StatelessWidget {
+  const MoFocusRing({
+    super.key,
+    required this.child,
+    this.radius = 12,
+    this.focusNode,
+  });
+
+  final Widget child;
+
+  /// 框的圆角，应与被包裹控件的圆角一致。
+  final double radius;
+
+  /// 可选的焦点节点：控件自己已有 FocusNode 时传进来，避免嵌套两层。
+  final FocusNode? focusNode;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color c = MoKit.primary(context);
+    Widget ring(BuildContext ctx, Widget? inner) {
+      final bool focused = Focus.of(ctx).hasFocus;
+      // 只在键盘导航模式下画，鼠标点击不画
+      final bool keyboard =
+          FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+      if (!focused || !keyboard) return inner ?? const SizedBox.shrink();
+      return Stack(
+        clipBehavior: Clip.none,
+        children: <Widget>[
+          ?inner,
+          Positioned.fill(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border.all(color: c, width: 2),
+                  borderRadius: BorderRadius.circular(radius),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    if (focusNode != null) {
+      return Focus(
+        focusNode: focusNode,
+        child: Builder(builder: (BuildContext ctx) => ring(ctx, child)),
+      );
+    }
+    // 不传节点时：包一个 Focus，让整个控件成为一个可 Tab 到达的目标。
+    return Focus(
+      child: Builder(builder: (BuildContext ctx) => ring(ctx, child)),
     );
   }
 }
@@ -503,6 +619,8 @@ class SongRow extends StatelessWidget {
     this.onLongPress,
     this.selected = false,
     this.selectionMode = false,
+    this.zebra = false,
+    this.rowCurrent = false,
     this.highlight = false,
     this.terms = const <String>[],
     this.onSecondaryTapUp,
@@ -550,6 +668,23 @@ class SongRow extends StatelessWidget {
   final VoidCallback? onLongPress;
   final bool selected;
   final bool selectionMode;
+
+  /// 交替行底色（斑马纹）：表格模式下奇数行为 true。
+  ///
+  /// 只在表格模式传，手机端不传（false）→ 渲染路径与以前完全一致。
+  /// 1920 宽时一行横跨半个屏幕，没有底纹很容易看错行。
+  final bool zebra;
+
+  /// 键盘「当前项」（桌面方向键 / Tab 移动到的行）。
+  ///
+  /// **与 [selected] 用同一个蓝底**（2026-12-01 用户要求统一）：
+  /// 「单击选中和 tab 选中应该统一成一个颜色」。原来当前项只画一圈
+  /// 1.2px 边框，落在深色条纹行上几乎看不见。
+  ///
+  /// 优先级：[selected] > [rowCurrent] > [zebra]。三者都是蓝/灰底，
+  /// 选中与当前项**同色**，所以「单击选中的行」与「键盘停的行」
+  /// 看起来一致；当前项额外有一圈描边（在列表页加）作区分。
+  final bool rowCurrent;
 
   /// 标题未命中标签时用次级色（一眼看出哪些还没整理）。
   final bool highlight;
@@ -599,7 +734,17 @@ class SongRow extends StatelessWidget {
           bottom: compact ? 3 : 7,
         ),
         decoration: BoxDecoration(
-          color: selected ? MoKit.soft(context) : null,
+          // 行的底色优先级：选中 > 键盘当前项 > 斑马纹。
+          //
+          // **选中与当前项用同一个蓝色**（`rowSelected`）：2026-12-01
+          // 用户要求「单击选中和 tab 选中统一成一个颜色」。原来当前项
+          // 只画一圈 1.2px 边框，落在深色条纹行上根本看不见。
+          //
+          // 两者都盖住斑马纹：否则蓝底与条纹叠加会变成另一种色，
+          // 反而与「纯选中」不一致。
+          color: (selected || rowCurrent)
+              ? MoKit.rowSelected(context)
+              : (zebra ? MoKit.zebra(context) : null),
           borderRadius: BorderRadius.circular(MoKit.radiusRow),
         ),
         child: Row(
@@ -727,36 +872,39 @@ class MoButton extends StatelessWidget {
     final Color bg = enabled
         ? (primary ? MoKit.primary(context) : MoKit.soft(context))
         : MoKit.soft(context);
-    return Material(
-      color: bg,
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        onTap: enabled ? onPressed : null,
+    return MoFocusRing(
+      radius: 12,
+      child: Material(
+        color: bg,
         borderRadius: BorderRadius.circular(12),
-        child: Container(
-          height: 42,
-          alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: <Widget>[
-              if (busy)
-                SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      valueColor: AlwaysStoppedAnimation<Color>(fg)),
-                )
-              else if (icon != null)
-                Icon(icon, size: 17, color: fg),
-              if (busy || icon != null) const SizedBox(width: 7),
-              Text(label,
-                  style: TextStyle(
-                      fontSize: MoKit.fsBody,
-                      fontWeight: FontWeight.w600,
-                      color: enabled ? fg : fg.withValues(alpha: 0.5))),
-            ],
+        child: InkWell(
+          onTap: enabled ? onPressed : null,
+          borderRadius: BorderRadius.circular(12),
+          child: Container(
+            height: 42,
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                if (busy)
+                  SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation<Color>(fg)),
+                  )
+                else if (icon != null)
+                  Icon(icon, size: 17, color: fg),
+                if (busy || icon != null) const SizedBox(width: 7),
+                Text(label,
+                    style: TextStyle(
+                        fontSize: MoKit.fsBody,
+                        fontWeight: FontWeight.w600,
+                        color: enabled ? fg : fg.withValues(alpha: 0.5))),
+              ],
+            ),
           ),
         ),
       ),
