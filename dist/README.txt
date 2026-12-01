@@ -1,16 +1,16 @@
-MusicOrganizer v0.3.21 分发包（本地直发，非官方发布页）
+MusicOrganizer v0.3.22 分发包（本地直发，非官方发布页）
 ====================================================
 
 构建时间：2026-12-01
-版本：0.3.21（build 237，版本戳 0.3.21-M67A09）
+版本：0.3.22（build 238，版本戳 0.3.22-0J10QZ）
 说明：本目录用于直接发给他人使用，官方发布以 Gitee / GitHub Releases 为准。
 
 文件
 ----
-MusicOrganizer-0.3.21-windows-x64.zip          Windows 桌面版（解压后运行 musicorganizer.exe）
-MusicOrganizer-0.3.21-android-arm64-v8a.apk    安卓 64 位（绝大多数现代手机）
-MusicOrganizer-0.3.21-android-x86_64.apk       安卓 x86_64（少数 Intel 平板 / 模拟器）
-MusicOrganizer-0.3.21-android-armeabi-v7a.apk  安卓 32 位（老旧设备）
+MusicOrganizer-0.3.22-windows-x64.zip          Windows 桌面版（解压后运行 musicorganizer.exe）
+MusicOrganizer-0.3.22-android-arm64-v8a.apk    安卓 64 位（绝大多数现代手机）
+MusicOrganizer-0.3.22-android-x86_64.apk       安卓 x86_64（少数 Intel 平板 / 模拟器）
+MusicOrganizer-0.3.22-android-armeabi-v7a.apk  安卓 32 位（老旧设备）
 SHA256SUMS.txt                                 以上文件的 SHA-256 校验和
 
 安装 / 使用
@@ -26,8 +26,8 @@ Android：允许「未知来源」后安装对应 ABI 的 APK。
 
 本版变化
 --------
-桌面单击改只选中不弹窗、修掉点击延迟；点已删除的歌不再崩溃、
-提示不再乱码；手机端不变
+修好 Ctrl+A/F 无反应、Tab 未接入选中、两个选中同时出现；
+清除缓存加确认框、交替行底色、焦点环、选中蓝加深
 
 校验（可选）
 ----------

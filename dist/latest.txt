@@ -1,12 +1,12 @@
-version=0.3.21
-tag=v0.3.21
+version=0.3.22
+tag=v0.3.22
 # 下载直链走 Gitee（国内实测 ~1.8MB/s，够快）。每个新版本号是全新 URL，
 # 不存在「重传覆盖后 CDN 还吐旧包」的问题——那个坑只在同名文件重传时出现。
-apk=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.21/MusicOrganizer-0.3.21-android-arm64-v8a.apk
+apk=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.22/MusicOrganizer-0.3.22-android-arm64-v8a.apk
 size=20517010
-sha256=6d4984160226a9bffb7ef0d79d72603ebd48b750385ebe67b1b3881654c5ff9d
-zip=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.21/MusicOrganizer-0.3.21-windows-x64.zip
-zip_size=13113390
-zip_sha256=f6be680d91cc24a5070c0654f79d260927e4da7e0780cdad4c03f581c3638209
-page=https://gitee.com/kakadex/MusicOrganizer/releases/v0.3.21
-summary=桌面单击改只选中不弹窗、修掉点击延迟；点已删除的歌不再崩溃、提示不再乱码；手机端不变
+sha256=ca64d9f9b4d900a5f12737cc354b786a4d40e6eb004d2fde14a187413323d9f7
+zip=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.22/MusicOrganizer-0.3.22-windows-x64.zip
+zip_size=13115835
+zip_sha256=16d83933620ab493b5c144085727bc14a5133cd4a1797f8e309fb96f6ecc74ff
+page=https://gitee.com/kakadex/MusicOrganizer/releases/v0.3.22
+summary=修好 Ctrl+A/F 无反应、Tab 未接入选中、两个选中同时出现；清除缓存加确认框、交替行底色、焦点环、选中蓝加深
