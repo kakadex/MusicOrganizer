@@ -1318,18 +1318,25 @@ class _LibraryPageState extends State<LibraryPage> {
             Icon(Icons.search, size: 18, color: MoKit.faint(context)),
             const SizedBox(width: 8),
             Expanded(
-              child: TextField(
-                controller: _search,
-                focusNode: AppFocus.search,
-                style: TextStyle(fontSize: MoKit.fsBody, color: MoKit.text(context)),
-                decoration: InputDecoration(
-                  isDense: true,
-                  border: InputBorder.none,
-                  hintText: '搜索歌名 / 歌手 / 专辑 / 路径',
-                  hintStyle: TextStyle(fontSize: MoKit.fsBody, color: MoKit.faint(context)),
+              // 下移 1dp：与 chip 同一个问题（中文字形在行框里偏上），
+              // 实测搜索框文字上留白 35px、下留白 37px，偏上约 1px。
+              // 用 Padding 下推而不是改 TextField 的 textAlignVertical ——
+              // 后者只对多行生效，单行输入框上不起作用。
+              child: Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: TextField(
+                  controller: _search,
+                  focusNode: AppFocus.search,
+                  style: TextStyle(fontSize: MoKit.fsBody, color: MoKit.text(context)),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    border: InputBorder.none,
+                    hintText: '搜索歌名 / 歌手 / 专辑 / 路径',
+                    hintStyle: TextStyle(fontSize: MoKit.fsBody, color: MoKit.faint(context)),
+                  ),
+                  onChanged: (String v) => _onQueryChanged(v),
+                  onSubmitted: (String v) => _onQueryChanged(v, immediate: true),
                 ),
-                onChanged: (String v) => _onQueryChanged(v),
-                onSubmitted: (String v) => _onQueryChanged(v, immediate: true),
               ),
             ),
             if (_query.isNotEmpty)
@@ -1882,7 +1889,24 @@ class _LibraryPageState extends State<LibraryPage> {
       });
       return;
     }
-    // 普通单击：只定位「当前项」并选中它。
+    // 普通单击：**桌面与手机语义不同**，必须在这里分开。
+    //
+    // ## 手机端：单击 = 进入详情（v0.3.17 及以前的行为，0.3.26 恢复）
+    //
+    // 回归原因（2026-12-04 用户真机截图对比发现）：v0.3.21 把这里改成
+    // 「只选中」时，本意是**桌面端**的 Windows 语义，但这个函数在手机端
+    // 也会被调用 —— `_CoverRow` 的 `onTap` 是
+    // `onDesktopTap != null ? ... : onPhoneTap`，而 `onDesktopTap` **无论
+    // 桌面还是手机都传了**（见 `_row` 里给 `_CoverRow` 的参数），所以手机端
+    // 永远走这条分支、`onPhoneTap` 成了死代码。
+    //
+    // 结果：安卓上点一首歌只变蓝、不弹详情，而用户装 v0.3.17 时是弹的。
+    // 修法：在这里按平台分流，桌面保持「只选中」，手机恢复「弹详情」。
+    if (!Repo.isDesktop) {
+      _showDetail(e);
+      return;
+    }
+    // 桌面端：只定位「当前项」并选中它。
     //
     // 选中它而不是什么都不做，是为了和 Windows 资源管理器一致：
     // 单击一行，那一行就高亮；按 F2 / Delete 时作用的就是它。

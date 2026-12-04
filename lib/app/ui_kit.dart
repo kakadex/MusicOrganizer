@@ -824,6 +824,26 @@ class SongRow extends StatelessWidget {
 }
 
 /// 筛选 chip（选中 = 主色底，未选 = 次级底）。
+///
+/// ## 为什么上下内边距不相等（2026-12-04 用户截图反馈「字偏上」）
+///
+/// 用户圈出搜索框与筛选 chip，说「这个字为什么不在按钮中间，是偏上的」。
+///
+/// 实测（1080×2400 截图，3x 屏）：
+/// - 布局层：`vertical: 6` 上下相等，Flutter 量出上留白 6.0 = 下留白 6.0
+/// - 像素层：字形上留白 25~28px、下留白 31px，**字确实偏上 3~6px**
+///
+/// 也就是说**布局没错，是字形在字体行框里天然偏上**：Flutter 的 Text 按
+/// 字体 ascent/descent 排版，而中文字形只占行框中偏下的位置，ascent 的
+/// 留白比 descent 多。试过 `height: 1.0` 与 `textHeightBehavior` 两种写法，
+/// 布局层的上下留白都还是 6.0/6.0，**治不了**。
+///
+/// 修法：把上下内边距做成不等（**上 7 / 下 5**），把字形往下推 1dp。
+/// 1dp ≈ 3px（3x 屏），正好抵消实测的 2.5~3px 偏移。
+///
+/// **方向别搞反**（2026-12-04 第一次改错过）：字偏上 = 上方留白少，要
+/// **增加上方**内边距。第一版写成「上 5 / 下 7」，实测上留白从 26 掉到 23、
+/// 下留白从 31 涨到 34，偏得更多（差 +12px）。
 class MoChip extends StatelessWidget {
   const MoChip({super.key, required this.label, this.selected = false, this.onTap});
 
@@ -836,7 +856,9 @@ class MoChip extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        // 上 7 / 下 5：把偏上的字形往下推（见类注释）。
+        // 上下之和仍是 12，与原来的 `vertical: 6` 总高度一致，chip 高度不变。
+        padding: const EdgeInsets.fromLTRB(12, 7, 12, 5),
         decoration: BoxDecoration(
           color: selected ? MoKit.primary(context) : MoKit.card(context),
           borderRadius: BorderRadius.circular(999),

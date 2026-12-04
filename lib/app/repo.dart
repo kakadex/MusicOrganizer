@@ -145,8 +145,18 @@ class Repo extends ChangeNotifier {
   bool get hasRoot => roots.isNotEmpty;
 
   /// 当前平台是桌面（dart:io 直读写）。
+  ///
+  /// [isDesktopOverride] 只给测试用：`Platform.is*` 读的是真实运行平台，
+  /// widget 测试在 Windows 上跑时它恒为 true，于是**所有「手机端才走」的
+  /// 分支在测试里永远走不到**。
+  ///
+  /// 这正是 v0.3.21 那个回归能溜过去的原因（手机端点歌不弹详情，900 条
+  /// 测试全绿却没抓到）。加这个开关后，测试可以把平台切成手机再断言。
+  static bool? isDesktopOverride;
+
   static bool get isDesktop =>
-      Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+      isDesktopOverride ??
+      (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
 
   /// 桌面端目录选择器：必须在 [init] **之前**注入。
   ///

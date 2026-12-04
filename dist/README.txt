@@ -1,16 +1,16 @@
-MusicOrganizer v0.3.25 分发包（本地直发，非官方发布页）
+MusicOrganizer v0.3.27 分发包（本地直发，非官方发布页）
 ====================================================
 
-构建时间：2026-12-01
-版本：0.3.25（build 241，版本戳 0.3.25-7RU658）
+构建时间：2026-12-04
+版本：0.3.27（build 243，版本戳 0.3.27-N2PEAF）
 说明：本目录用于直接发给他人使用，官方发布以 Gitee / GitHub Releases 为准。
 
 文件
 ----
-MusicOrganizer-0.3.25-windows-x64.zip          Windows 桌面版（解压后运行 musicorganizer.exe）
-MusicOrganizer-0.3.25-android-arm64-v8a.apk    安卓 64 位（绝大多数现代手机）
-MusicOrganizer-0.3.25-android-x86_64.apk       安卓 x86_64（少数 Intel 平板 / 模拟器）
-MusicOrganizer-0.3.25-android-armeabi-v7a.apk  安卓 32 位（老旧设备）
+MusicOrganizer-0.3.27-windows-x64.zip          Windows 桌面版（解压后运行 musicorganizer.exe）
+MusicOrganizer-0.3.27-android-arm64-v8a.apk    安卓 64 位（绝大多数现代手机）
+MusicOrganizer-0.3.27-android-x86_64.apk       安卓 x86_64（少数 Intel 平板 / 模拟器）
+MusicOrganizer-0.3.27-android-armeabi-v7a.apk  安卓 32 位（老旧设备）
 SHA256SUMS.txt                                 以上文件的 SHA-256 校验和
 
 安装 / 使用
@@ -26,14 +26,20 @@ Android：允许「未知来源」后安装对应 ABI 的 APK。
 
 本版变化
 --------
-修好列表右缘出现两条滚动条：以前用滚轮上下滚动时，列表右边会并排出现
-两条竖条。原因是程序自己画了一条常显的滚动条，而 Windows 上 Flutter 框架
-又自动加了一条（默认「滚动时才冒出来」那个），两层同时画就是两条。
-现在保留常显那条、关掉框架自动加的那条。
+修好搜索框与筛选按钮里的文字偏上。
 
-滚动条仍然一直可见，拖动也照旧。
+以前「搜索歌名 / 歌手 / 专辑 / 路径」和「全部 / 无标签 / 无封面 / 无歌词」
+这几个按钮里的字看着偏上，下方留白比上方多。原因是中文字形在字体行框里
+天然偏上（Flutter 按字体的 ascent/descent 排版，中文字只占行框中间偏下的
+位置），不是内边距写错。现在给筛选按钮加了不等内边距（上 7 / 下 5）把字
+往下推 1dp，搜索框同样下推 1dp。
 
-本版只影响 Windows 端，手机端界面与操作不变。
+筛选按钮的总高度不变（上下之和仍是 12），不会把下面的列表往下挤。
+
+这是视觉补偿，不是改字体度量。不同机型的系统字体略有差异，实测偏上
+3~6px，补偿后收敛到 ±2px 以内。
+
+本版对 Windows 与安卓都生效（筛选按钮是全平台共用的组件）。
 
 校验（可选）
 ----------

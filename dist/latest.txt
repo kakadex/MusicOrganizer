@@ -1,12 +1,12 @@
-version=0.3.25
-tag=v0.3.25
+version=0.3.27
+tag=v0.3.27
 # 下载直链走 Gitee（国内实测 ~1.8MB/s，够快）。每个新版本号是全新 URL，
 # 不存在「重传覆盖后 CDN 还吐旧包」的问题——那个坑只在同名文件重传时出现。
-apk=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.25/MusicOrganizer-0.3.25-android-arm64-v8a.apk
-size=20517010
-sha256=cc177925cbe0a4c7e62e3bdeda8396a4eaecc26f12f20d261b24bed799a758e5
-zip=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.25/MusicOrganizer-0.3.25-windows-x64.zip
-zip_size=13118546
-zip_sha256=b11a25b66632d1e305c9020ea0f6881b78edea3d4a6db236d48feab8c85a14b3
-page=https://gitee.com/kakadex/MusicOrganizer/releases/v0.3.25
-summary=修好列表右缘两条滚动条：保留常显那条，关掉框架在 Windows 下自动加的那条
+apk=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.27/MusicOrganizer-0.3.27-android-arm64-v8a.apk
+size=20517006
+sha256=1f412968dfb93519ca0b06a2534219ab4a0cd39f8d930e4a65b381ddc0c7fb49
+zip=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.27/MusicOrganizer-0.3.27-windows-x64.zip
+zip_size=13118630
+zip_sha256=a1fc570915621a53f34261e63c0ca8cd3a0801f39d32c43334bd1c22ec922cce
+page=https://gitee.com/kakadex/MusicOrganizer/releases/v0.3.27
+summary=搜索框与筛选按钮的文字居中了（此前中文字形在行框里偏上，靠不等内边距补偿）
