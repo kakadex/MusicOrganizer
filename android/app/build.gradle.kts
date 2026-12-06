@@ -105,4 +105,10 @@ flutter {
 dependencies {
     // MediaSessionCompat / MediaStyle 通知（试听播放的系统控制卡，0.3.1）
     implementation("androidx.media:media:1.7.0")
+
+    // Kotlin 单元测试（JVM 本地跑，不需要真机/模拟器）。2026-12-06 新增：
+    // 安卓侧有 2000+ 行 Kotlin（播放器、SAF、前台服务），此前**零单测**，
+    // 全靠真机点。先补纯逻辑部分（CancelledTokenStore 等），
+    // 需要 Android 框架的（MediaPlayer / AudioManager）暂不测。
+    testImplementation("junit:junit:4.13.2")
 }

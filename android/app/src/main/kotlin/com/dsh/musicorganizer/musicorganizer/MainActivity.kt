@@ -82,13 +82,11 @@ class MainActivity : FlutterActivity() {
      */
     // 按插入顺序淘汰，超过 256 个才移除最老的；旧实现 >32 就 clear()，
     // 会把仍在排队的任务令牌一并清掉，导致取消失效（2026-11-27 审查 T-19）。
-    private val cancelledTokens = java.util.Collections.synchronizedMap(
-        object : LinkedHashMap<String, Long>() {
-            override fun removeEldestEntry(
-                eldest: MutableMap.MutableEntry<String, Long>?
-            ): Boolean = size > 256
-        }
-    )
+    //
+    // 2026-12-06：逻辑抽到 CancelledTokenStore（纯 Kotlin，无 Android 依赖），
+    // 这样就能在 JVM 上直接单测 —— 原来匿名 LinkedHashMap 子类没法测，
+    // 这段「取消到底有没有生效」的判定只能靠真机点。
+    private val cancelledTokens = CancelledTokenStore()
 
     /// 回主线程用：MethodChannel 的结果只能在平台主线程回调。
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -236,7 +234,7 @@ class MainActivity : FlutterActivity() {
                 "cancelBatch" -> {
                     val t = call.argument<String>("token") ?: ""
                     if (t.isNotEmpty()) {
-                        cancelledTokens[t] = SystemClock.elapsedRealtime()
+                        cancelledTokens.mark(t, SystemClock.elapsedRealtime())
                     }
                     result.success(null)
                 }
@@ -582,7 +580,7 @@ class MainActivity : FlutterActivity() {
         val started = SystemClock.uptimeMillis()
         val task = Runnable {
             // 排队期间用户已经取消了这一批：直接返回，不碰磁盘/provider。
-            if (token != null && token.isNotEmpty() && cancelledTokens.containsKey(token)) {
+            if (token != null && token.isNotEmpty() && cancelledTokens.isCancelled(token)) {
                 mainHandler.post {
                     runCatching { result.error("E_CANCELLED", "已取消", null) }
                 }

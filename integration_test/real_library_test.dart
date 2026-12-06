@@ -25,8 +25,11 @@ void main() {
     }
 
     SharedPreferences.setMockInitialValues(<String, Object>{});
-    final DesktopFileStore store = DesktopFileStore()
-      ..directoryPicker = () async => library;
+    // 与 cold_start_test 同样的坑（2026-12-06 实测）：`Repo.init()` 会用
+    // `Repo.desktopDirectoryPicker` 静态字段覆盖 store 实例上的 directoryPicker，
+    // 所以选择器必须挂在静态字段上。
+    Repo.desktopDirectoryPicker = () async => library;
+    final DesktopFileStore store = DesktopFileStore();
     await Repo.instance.init(storeOverride: store);
 
     // addRoot() 内部会调 store.pickTree()，后者再调 directoryPicker。

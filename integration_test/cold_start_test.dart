@@ -23,8 +23,17 @@ void main() {
     }
     SharedPreferences.setMockInitialValues(<String, Object>{});
 
-    final DesktopFileStore store = DesktopFileStore()
-      ..directoryPicker = () async => library;
+    // 关键：目录选择器必须挂在 **`Repo.desktopDirectoryPicker` 静态字段**上，
+    // 不能只设在 `DesktopFileStore` 实例上。
+    //
+    // 原因（2026-12-06 实测踩坑）：`Repo.init()` 里有一段
+    //   `if (st0 is DesktopFileStore) st0.directoryPicker = Repo.desktopDirectoryPicker;`
+    // 它会把实例上的 `directoryPicker` **覆盖掉**。而静态字段默认是 null，
+    // 于是 `pickTree()` 拿到 null → `addRoot()` 返回 false，测试永远红。
+    // 原来这里写的是 `DesktopFileStore()..directoryPicker = ...`，看起来对，
+    // 实际在 init 之后就被冲掉了。
+    Repo.desktopDirectoryPicker = () async => library;
+    final DesktopFileStore store = DesktopFileStore();
     await Repo.instance.init(storeOverride: store);
     expect(await Repo.instance.addRoot(), isTrue);
 

@@ -170,19 +170,37 @@ void main() {
       final _FakeServer srv = await _FakeServer.start(body);
       addTearDown(srv.close);
       final File target = File('${dir.path}/e.apk');
-      bool stop = false;
 
+      // 取消用「第 2 次询问就返回 true」触发，**不依赖 onProgress 的到达时机**。
+      //
+      // 原来的写法是在 onProgress 里「收到 >64KB 就把 stop 置真」，依赖
+      // 「onProgress 至少被调用一次、且之后循环还会再问一次 cancel」。
+      // 这在本地 Windows 上成立，但 GitHub Actions 的 Linux 上必红
+      // （实测 2026-12-04 v0.3.27 那次 CI：`904 passed, 2 failed`）：
+      // 本机回环传输极快，400KB 可能一次 chunk 全到 —— 循环只在 chunk
+      // **开头**问一次 cancel（那时还是 false），写完后 `report()` 才把 stop
+      // 置真，但此时 `await for` 已无下一个 chunk，再没人问 cancel，
+      // 于是 `cancelled=false`、断言失败。
+      //
+      // 改法：让 cancel 自己计数，第一次放行、第二次返回 true。这样无论
+      // 网络分成几个 chunk，只要循环还转一圈就必然命中，与平台/时序无关。
+      int asked = 0;
       final ApkDownloadResult r = await mk().download(
         url: 'http://127.0.0.1:${srv.port}/apk',
         target: target,
         expectedSize: body.length,
-        cancel: () => stop,
-        onProgress: (ApkProgress p) {
-          if (p.received > 64 * 1024) stop = true;
+        cancel: () {
+          asked++;
+          return asked >= 2;
         },
       );
       expect(r.cancelled, isTrue);
       expect(r.ok, isFalse);
+      // 取消时文件可能已建但为 0 字节：`cancel` 是在 chunk **开头**检查的，
+      // 第一次命中就立刻 return，此时还没有任何字节写进去。
+      // 所以这里只断言「没被判成功」，不断言长度 —— 长度取决于取消命中在
+      // 第几个 chunk，那是时序相关的，断言它会让测试再次依赖平台。
+      expect(r.error, isEmpty, reason: '主动取消不是错误，不该带错误文案');
     });
 
     test('进度回调单调不减，百分比不超过 100', () async {
