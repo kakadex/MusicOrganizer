@@ -92,6 +92,35 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      # 关键：`android/gradlew` **不在仓库里**。
+      #
+      # `android/.gitignore` 明确排除了 `/gradlew`、`/gradlew.bat`、
+      # `gradle-wrapper.jar`（Flutter 默认模板就这样）。所以检出后
+      # `android/` 下没有 gradlew，直接 `./gradlew` 会报
+      # `./gradlew: No such file or directory`（退出码 127）。
+      # 2026-12-06 实测踩过：第一次跑 android-jvm 就是这么红的。
+      #
+      # 解法：Flutter 自己的缓存里就有 gradle_wrapper（`bin/cache/artifacts/
+      # gradle_wrapper/`），`injectGradleWrapperIfNeeded()` 就是把它复制进
+      # `android/`。这里直接复制，**不必跑一次完整 APK 构建**（实测
+      # `flutter pub get` 不会生成 gradlew，只有构建命令才会）。
+      #
+      # gradle-wrapper.jar 也一并复制：Gradle 启动时需要它。
+      - name: Restore Gradle wrapper from Flutter cache
+        run: |
+          WRAPPER="$FLUTTER_ROOT/bin/cache/artifacts/gradle_wrapper"
+          if [ ! -f "$WRAPPER/gradlew" ]; then
+            echo "::error::Flutter 缓存里没有 gradle_wrapper，路径 $WRAPPER"
+            exit 1
+          fi
+          cp "$WRAPPER/gradlew" "$WRAPPER/gradlew.bat" android/
+          chmod +x android/gradlew
+          mkdir -p android/gradle/wrapper
+          if [ -f "$WRAPPER/gradle/wrapper/gradle-wrapper.jar" ]; then
+            cp "$WRAPPER/gradle/wrapper/gradle-wrapper.jar" android/gradle/wrapper/
+          fi
+          ls -l android/gradlew android/gradle/wrapper/ || true
+
       # 只跑 JVM 单测（testDebugUnitTest），不编 APK、不碰模拟器。
       # `-PallowDebugSign=true` 是必要的：build.gradle.kts 里 release 构建
       # 缺 keystore 会直接失败，而 Gradle 配置阶段就会评估那个分支。

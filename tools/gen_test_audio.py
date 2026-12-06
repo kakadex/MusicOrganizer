@@ -30,6 +30,18 @@ import os
 import struct
 import sys
 
+# Windows 上 Python 的 stdout 默认用本地代码页（英文系统是 cp1252），
+# 打印中文会直接抛 UnicodeEncodeError 把脚本打挂。
+# 2026-12-06 实测：GitHub Actions 的 windows-latest 就是这样，
+# `python tools/gen_test_audio.py` 报
+# `UnicodeEncodeError: 'charmap' codec can't encode characters`。
+# 本地能跑是因为终端代码页是 GBK/UTF-8，属于「环境差异」而非代码问题。
+#
+# 这里把标准输出重设为 UTF-8（errors="replace" 兜底，绝不因为打印失败而中断）。
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 
 def make_mp3(path: str) -> None:
     """最小 MP3：ID3v2.3 空标签 + 两个 MPEG-1 Layer III 帧头（不含真实音频数据）。"""
