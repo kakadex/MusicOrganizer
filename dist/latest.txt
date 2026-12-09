@@ -1,12 +1,12 @@
-version=0.3.29
-tag=v0.3.29
+version=0.3.30
+tag=v0.3.30
 # 下载直链走 Gitee（国内实测 ~1.8MB/s，够快）。每个新版本号是全新 URL，
 # 不存在「重传覆盖后 CDN 还吐旧包」的问题——那个坑只在同名文件重传时出现。
-apk=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.29/MusicOrganizer-0.3.29-android-arm64-v8a.apk
-size=41481742
-sha256=6a8d89d04ce1fe6624fe19547e9da59b1498f376ec8896408324b45bfaddd194
-zip=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.29/MusicOrganizer-0.3.29-windows-x64.zip
-zip_size=25560389
-zip_sha256=5db17799d92dcad4facd88dd5de25ab5480e126fbebbacfe143fa0ca20c527a5
-page=https://gitee.com/kakadex/MusicOrganizer/releases/v0.3.29
-summary=新增「读取音频参数」与「转换为 MP3」；列表能直接看到每首歌的码率与采样率。本版未发 32 位(armeabi-v7a)包
+apk=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.30/MusicOrganizer-0.3.30-android-arm64-v8a.apk
+size=41612814
+sha256=44deb1a07273a97fd5b0758946e794c8a2cfa4b5359d3eb38c12a9c63642bca5
+zip=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.30/MusicOrganizer-0.3.30-windows-x64.zip
+zip_size=25560593
+zip_sha256=3273ce2115bd837d4d6650f0f1c5d9e97db01c23c7f495e6ff368a8bfed57ded
+page=https://gitee.com/kakadex/MusicOrganizer/releases/v0.3.30
+summary=修好转换 MP3 的确认步骤、桌面与安卓的批量入口，并修了一个桌面端多选只能选一行的旧缺陷

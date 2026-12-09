@@ -872,6 +872,10 @@ class _LibraryPageState extends State<LibraryPage> {
   /// 纪律（见 `core/audio/audio_convert.dart`）：
   /// - 输出到原目录，文件名 = 原名 + `.mp3`，**绝不覆盖原文件**
   /// - 已经是 MP3 的自动跳过（有损转有损每转一次伤一次）
+  ///
+  /// 对话框有**两个步骤**：选码率 → 点「开始转换」确认。
+  /// 早先版本点码率就立即开始，用户反馈「不符合操作逻辑」（2026-12-09），
+  /// 因为选码率属于「调整参数」，不该顺带触发不可逆的批量动作。
   Future<void> _convertToMp3(List<VFile> files) async {
     final store = Repo.instance.store;
     if (store == null) {
@@ -880,41 +884,23 @@ class _LibraryPageState extends State<LibraryPage> {
     }
     if (files.isEmpty) return;
 
-    // 先让用户选码率：默认 192
-    final int? bitrate = await showDialog<int>(
+    // 先统计一下有多少首会被跳过，写进确认文案，让人知道实际会转几首
+    int willSkip = 0;
+    for (final VFile f in files) {
+      if (f.dir || !f.audio()) continue;
+      if (f.ext() == AudioTargetFormat.mp3.dotExt) willSkip++;
+    }
+    final int willConvert = files.length - willSkip;
+
+    final _ConvertOptions? opts = await showDialog<_ConvertOptions>(
       context: context,
-      builder: (BuildContext ctx) => AlertDialog(
-        title: const Text('转换为 MP3'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            const Text('输出到原文件所在目录，不覆盖原文件。'),
-            const SizedBox(height: 12),
-            const Text('码率：'),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              children: <Widget>[
-                for (final int b in AudioConvert.bitrateOptions)
-                  ChoiceChip(
-                    label: Text('$b kbps'),
-                    selected: b == AudioConvert.defaultBitrate,
-                    onSelected: (_) => Navigator.of(ctx).pop(b),
-                  ),
-              ],
-            ),
-          ],
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('取消'),
-          ),
-        ],
+      builder: (BuildContext ctx) => _ConvertDialog(
+        count: files.length,
+        willConvert: willConvert,
+        willSkip: willSkip,
       ),
     );
-    if (bitrate == null || !mounted) return;
+    if (opts == null || !mounted) return;
 
     final RunningTask? task = TaskCenter.start('转换为 MP3');
     if (task == null) {
@@ -927,7 +913,7 @@ class _LibraryPageState extends State<LibraryPage> {
         store,
         files,
         target: AudioTargetFormat.mp3,
-        bitrateKbps: bitrate,
+        bitrateKbps: opts.bitrateKbps,
         control: control,
         onProgress: (int done, int total) {
           control.report(done, total, '转换为 MP3');
@@ -941,6 +927,87 @@ class _LibraryPageState extends State<LibraryPage> {
       TaskCenter.finish();
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// 手机端长按单行的操作面板。
+  ///
+  /// 桌面端有右键菜单，手机端没有右键，所以长按要承担同样的角色。
+  /// 顺序按使用频率排：先「播放 / 详情」这类查看动作，再是编辑类，
+  /// 最后是「加入多选」——想批量的用户会来这里。
+  void _showRowActionSheet(Entry e) {
+    final VFile? f = e.file;
+    showMoSheet<void>(
+      context,
+      title: e.displayTitle().isEmpty ? '这一首' : e.displayTitle(),
+      children: <Widget>[
+        MoTile(
+          title: '播放',
+          icon: Icons.play_arrow,
+          onTap: () {
+            Navigator.of(context).pop();
+            _playEntry(e);
+          },
+        ),
+        MoTile(
+          title: '查看详情',
+          icon: Icons.info_outline,
+          onTap: () {
+            Navigator.of(context).pop();
+            _showDetail(e);
+          },
+        ),
+        MoTile(
+          title: '编辑标签',
+          icon: Icons.edit_outlined,
+          onTap: () async {
+            Navigator.of(context).pop();
+            if (f == null) return;
+            final bool? changed = await EditorPage.show(context, f);
+            if (changed == true && mounted) _applyFilter();
+          },
+        ),
+        MoTile(
+          title: '读取音频参数',
+          subtitle: '读出码率 / 采样率 / 声道，显示到列表对应列',
+          icon: Icons.graphic_eq,
+          onTap: () {
+            Navigator.of(context).pop();
+            if (f != null) _fillAudioMeta(<VFile>[f]);
+          },
+        ),
+        MoTile(
+          title: '转换为 MP3',
+          subtitle: '输出到原目录，不覆盖原文件',
+          icon: Icons.swap_horiz,
+          onTap: () {
+            Navigator.of(context).pop();
+            if (f != null) _convertToMp3(<VFile>[f]);
+          },
+        ),
+        MoTile(
+          title: '加入多选',
+          subtitle: '进入批量模式，可对多首一起操作',
+          icon: Icons.check_circle_outline,
+          onTap: () {
+            Navigator.of(context).pop();
+            setState(() {
+              _selectMode = true;
+              _selected.add(e.docId);
+            });
+          },
+        ),
+        MoTile(
+          title: '删除文件',
+          subtitle: '移出曲库（带确认）',
+          icon: Icons.delete_outline,
+          danger: true,
+          onTap: () {
+            Navigator.of(context).pop();
+            if (f != null) _deleteSelected(<VFile>[f]);
+          },
+        ),
+      ],
+    );
   }
 
   /// 真正的匹配执行体：只认传进来的文件列表，不再自己决定处理谁。
@@ -1944,14 +2011,23 @@ class _LibraryPageState extends State<LibraryPage> {
         //
         // 只处理「不按修饰键」的普通左键：带 Ctrl/Shift 时交给 onDesktopTap，
         // 否则会在多选状态下先清掉用户已经选好的一片。
+        //
+        // **多选态例外**（2026-12-09 修）：已经进入多选时，普通左键应该是
+        // 「加选 / 减选这一行」，不能走 `_selectOnly` 把已选的全清掉——
+        // 否则用户在桌面端长按进多选后，点第二行会把第一行取消，永远只能选 1 行。
         onPointerDown: Repo.isDesktop
             ? () {
                 final HardwareKeyboard kb = HardwareKeyboard.instance;
                 if (kb.isControlPressed || kb.isShiftPressed) return;
                 _current = rowIndex;
-                _selectOnly(e, rowIndex);
+                if (_selectMode) {
+                  _toggleSelect(e);
+                } else {
+                  _selectOnly(e, rowIndex);
+                }
               }
-            : null,        onPhoneTap: () {
+            : null,
+        onPhoneTap: () {
           if (_selectMode) {
             _toggleSelect(e);
           } else {
@@ -1959,11 +2035,21 @@ class _LibraryPageState extends State<LibraryPage> {
           }
         },
         onLongPress: () {
-          setState(() {
-            _selectMode = true;
-            _selected.add(e.docId);
-            _dragSelecting = true;
-          });
+          // 手机端长按 = 弹这一首的操作面板（2026-12-09 用户反馈「安卓端
+          // 没看到对应的选项」后改）。
+          //
+          // 以前长按直接进多选态，然后要再点底栏「更多」才能找到功能，
+          // 路径太深、也不直观。现在长按直接列出这一首能做什么，面板里
+          // 第一项是「加入多选」，想批量再进去——两条路都留着。
+          if (Repo.isDesktop) {
+            setState(() {
+              _selectMode = true;
+              _selected.add(e.docId);
+              _dragSelecting = true;
+            });
+          } else {
+            _showRowActionSheet(e);
+          }
         },
         onSecondaryTapUp: Repo.isDesktop
             ? (TapUpDetails d) {
@@ -2097,6 +2183,10 @@ class _LibraryPageState extends State<LibraryPage> {
   /// 避免鼠标顺着往下滑时误点。
   Future<void> _showRowContextMenu(Entry e, Offset position) async {
     final bool hasFile = e.file != null;
+    // 右键的是「已多选的行」时，下面这几项会作用于整批——文案要写出来，
+    // 否则用户不知道点了会处理几首（2026-12-09 用户反馈「不能批量」后改）
+    final bool batchMode = _selected.contains(e.docId) && _selected.length > 1;
+    final String batchSuffix = batchMode ? '（选中的 ${_selected.length} 首）' : '';
     final String? picked = await showMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(
@@ -2110,22 +2200,42 @@ class _LibraryPageState extends State<LibraryPage> {
             shortcut: 'Ctrl+Shift+C', enabled: hasFile),
         const PopupMenuDivider(),
         _ctxItem('edit', '编辑标签…', Icons.edit_outlined, shortcut: 'F2'),
-        _ctxItem('batch_tag', '批量补标签…', Icons.auto_fix_high),
-        _ctxItem('batch_cover', '批量补封面…', Icons.image_outlined),
-        _ctxItem('batch_lyrics', '批量补歌词…', Icons.lyrics_outlined),
+        _ctxItem('batch_tag', '批量补标签…$batchSuffix', Icons.auto_fix_high),
+        _ctxItem('batch_cover', '批量补封面…$batchSuffix', Icons.image_outlined),
+        _ctxItem('batch_lyrics', '批量补歌词…$batchSuffix', Icons.lyrics_outlined),
         const PopupMenuDivider(),
-        _ctxItem('audio_meta', '读取音频参数…', Icons.graphic_eq,
+        _ctxItem('audio_meta', '读取音频参数…$batchSuffix', Icons.graphic_eq,
             enabled: hasFile),
-        _ctxItem('convert', '转换为 MP3…', Icons.swap_horiz,
+        _ctxItem('convert', '转换为 MP3…$batchSuffix', Icons.swap_horiz,
             enabled: hasFile),
         const PopupMenuDivider(),
         _ctxItem('select', '加入多选', Icons.check_circle_outline),
-        _ctxItem('delete', '删除文件…', Icons.delete_outline,
+        _ctxItem('delete', '删除文件…$batchSuffix', Icons.delete_outline,
             shortcut: 'Delete', danger: true, enabled: hasFile),
       ],
     );
     if (picked == null || !mounted) return;
     final VFile? f = e.file;
+
+    /// 这批要处理谁：**已多选且右键的那行在选中集里** → 整批；否则只这一首。
+    ///
+    /// 为什么这样判断（2026-12-09 用户反馈「不能批量转换」后改）：
+    /// 早先版本右键永远只作用于单首，用户在桌面端选了 20 首再右键，
+    /// 结果只转了 1 首，得点 20 次。现在沿用 Windows 资源管理器的语义：
+    /// 右键选中的一项 = 对整批操作；右键未选中的一项 = 只对它操作。
+    List<VFile> targetFiles() {
+      final bool inSelection = _selected.contains(e.docId);
+      if (inSelection && _selected.length > 1) {
+        final List<VFile> out = <VFile>[];
+        for (final Entry row in _shown) {
+          final VFile? vf = row.file;
+          if (vf != null && _selected.contains(row.docId)) out.add(vf);
+        }
+        if (out.isNotEmpty) return out;
+      }
+      return f == null ? <VFile>[] : <VFile>[f];
+    }
+
     switch (picked) {
       case 'play':
         await _playEntry(e);
@@ -2141,24 +2251,22 @@ class _LibraryPageState extends State<LibraryPage> {
           if (changed == true && mounted) _applyFilter();
         }
       case 'batch_tag':
-        // 右键批量：只针对这一首（与多选态的「批量」区分开，
-        // 用户右键单行时预期是「处理这一首」，不是「处理整屏」）
-        if (f != null) await _matchSelectedFor(<VFile>[f]);
+        await _matchSelectedFor(targetFiles());
       case 'batch_cover':
-        if (f != null) _push(CoversPage(files: <VFile>[f]));
+        if (f != null) _push(CoversPage(files: targetFiles()));
       case 'batch_lyrics':
-        if (f != null) _push(LyricsBatchPage(files: <VFile>[f]));
+        if (f != null) _push(LyricsBatchPage(files: targetFiles()));
       case 'audio_meta':
-        if (f != null) await _fillAudioMeta(<VFile>[f]);
+        await _fillAudioMeta(targetFiles());
       case 'convert':
-        if (f != null) await _convertToMp3(<VFile>[f]);
+        await _convertToMp3(targetFiles());
       case 'select':
         setState(() {
           _selectMode = true;
           _selected.add(e.docId);
         });
       case 'delete':
-        if (f != null) await _deleteSelected(<VFile>[f]);
+        await _deleteSelected(targetFiles());
     }
   }
 
@@ -2357,8 +2465,13 @@ class _LibraryPageState extends State<LibraryPage> {
             child: const Text('关闭'),
           ),
           const SizedBox(width: 6),
-          // 批量补标签等动作统一收进「更多」，不再占底部独立按钮
-          MoButton('更多', busy: _busy, onPressed: _busy ? null : _moreForSelection),
+          // 批量动作统一收进这个面板。
+          //
+          // 文案从「更多」改成「批量操作」（2026-12-09）：用户反馈安卓端
+          // 「没看到对应的选项」——长按进多选后，底栏只有一个含糊的「更多」，
+          // 不知道里面有读取音频参数 / 转 MP3。改成明确的入口名。
+          MoButton('批量操作', busy: _busy,
+              onPressed: _busy ? null : _moreForSelection),
         ],
       ),
     );
@@ -2376,6 +2489,24 @@ class _LibraryPageState extends State<LibraryPage> {
       context,
       title: '对选中的 ${files.length} 首',
       children: <Widget>[
+        MoTile(
+          title: '读取音频参数',
+          subtitle: '读出时长 / 码率 / 采样率 / 声道，显示到列表的「码率」「采样率」列',
+          icon: Icons.graphic_eq,
+          onTap: () {
+            Navigator.of(context).pop();
+            _fillAudioMeta(files);
+          },
+        ),
+        MoTile(
+          title: '转换为 MP3',
+          subtitle: '输出到原目录，不覆盖原文件；已是 MP3 的自动跳过',
+          icon: Icons.swap_horiz,
+          onTap: () {
+            Navigator.of(context).pop();
+            _convertToMp3(files);
+          },
+        ),
         MoTile(
           title: '批量补标签',
           subtitle: '多源匹配，先预览再写入',
@@ -3100,4 +3231,105 @@ class _LibraryShortcutHookState extends State<_LibraryShortcutHook> {
 
   @override
   Widget build(BuildContext context) => widget.child;
+}
+
+/// 「转换为 MP3」对话框的返回值。
+class _ConvertOptions {
+  const _ConvertOptions(this.bitrateKbps);
+  final int bitrateKbps;
+}
+
+/// 「转换为 MP3」对话框：选码率 → 点「开始转换」确认。
+///
+/// ## 为什么要两步（2026-12-09 用户反馈后改）
+///
+/// 早先版本点一下码率 chip 就**立即开始转换**，用户指出「没有确认步骤，
+/// 不符合操作逻辑」。确实如此：选码率是「调参数」，批量转换是「不可逆动作」，
+/// 两者不该由同一个点击触发。
+///
+/// 现在：点 chip 只改选中态，必须再点「开始转换」才真正执行。
+class _ConvertDialog extends StatefulWidget {
+  const _ConvertDialog({
+    required this.count,
+    required this.willConvert,
+    required this.willSkip,
+  });
+
+  /// 选中的文件总数。
+  final int count;
+
+  /// 实际会被转换的数量（排除已是 MP3 的）。
+  final int willConvert;
+
+  /// 会被跳过的数量（已是 MP3）。
+  final int willSkip;
+
+  @override
+  State<_ConvertDialog> createState() => _ConvertDialogState();
+}
+
+class _ConvertDialogState extends State<_ConvertDialog> {
+  int _bitrate = AudioConvert.defaultBitrate;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color dim = MoKit.sub(context);
+    return AlertDialog(
+      title: const Text('转换为 MP3'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          // 先讲清楚「会发生什么」，这是确认步骤该有的信息
+          Text(
+            '将把 ${widget.willConvert} 首转成 MP3，'
+            '输出到各自原文件所在目录，文件名 = 原名 + .mp3。',
+          ),
+          if (widget.willSkip > 0) ...<Widget>[
+            const SizedBox(height: 6),
+            Text(
+              '另有 ${widget.willSkip} 首已经是 MP3，会自动跳过'
+              '（有损转有损每转一次伤一次）。',
+              style: TextStyle(fontSize: 12, color: dim),
+            ),
+          ],
+          const SizedBox(height: 6),
+          Text(
+            '原文件不会被修改或删除。',
+            style: TextStyle(fontSize: 12, color: dim),
+          ),
+          const SizedBox(height: 16),
+          const Text('码率：'),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              for (final int b in AudioConvert.bitrateOptions)
+                ChoiceChip(
+                  label: Text('$b kbps'),
+                  selected: b == _bitrate,
+                  // 只改选中态，不触发转换
+                  onSelected: (_) => setState(() => _bitrate = b),
+                ),
+            ],
+          ),
+        ],
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        // 没有可转的就不给「开始」，避免点了什么也不发生
+        FilledButton(
+          onPressed: widget.willConvert <= 0
+              ? null
+              : () => Navigator.of(context)
+                  .pop(_ConvertOptions(_bitrate)),
+          child: const Text('开始转换'),
+        ),
+      ],
+    );
+  }
 }
