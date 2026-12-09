@@ -85,6 +85,11 @@ abstract final class LibraryCache {
       if (f.cachedLyricsOversize) out['L'] = 1;
       if (f.cachedDurationMs > 0) out['u'] = f.cachedDurationMs;
       if (f.cachedBitrateKbps > 0) out['b'] = f.cachedBitrateKbps;
+      // 2026-12-09：音频技术参数（FFprobe 读的），与标签分开存
+      if (f.cachedSampleRate > 0) out['r'] = f.cachedSampleRate;
+      if (f.cachedChannels > 0) out['ch'] = f.cachedChannels;
+      if (f.cachedBitDepth > 0) out['bd'] = f.cachedBitDepth;
+      if (f.cachedCodec.isNotEmpty) out['cd'] = f.cachedCodec;
     }
     return out;
   }
@@ -119,6 +124,10 @@ abstract final class LibraryCache {
       final Object? oversize = raw['L'];
       final Object? dur = raw['u'];
       final Object? br = raw['b'];
+      final Object? sr = raw['r'];
+      final Object? chn = raw['ch'];
+      final Object? bd = raw['bd'];
+      final Object? cd = raw['cd'];
       f.cacheMeta(
         t,
         cover: cover == 1,
@@ -126,6 +135,10 @@ abstract final class LibraryCache {
         lyricsOversize: oversize == 1,
         durationMs: dur is int ? dur : 0,
         bitrateKbps: br is int ? br : 0,
+        sampleRate: sr is int ? sr : 0,
+        channels: chn is int ? chn : 0,
+        bitDepth: bd is int ? bd : 0,
+        codec: cd is String ? cd : '',
       );
     }
     return f;

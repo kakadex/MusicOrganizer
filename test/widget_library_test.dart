@@ -447,7 +447,7 @@ void main() {
       // 这里只验证「详情没弹出来」= 双击语义生效。
     });
 
-    testWidgets('右键行 = 弹上下文菜单（0.3.19 扩到 10 项，分三组）',
+    testWidgets('右键行 = 弹上下文菜单（0.3.29 扩到 12 项，分四组）',
         (WidgetTester tester) async {
       final Repo repo = Repo.instance;
       repo.resetForTest();
@@ -461,8 +461,10 @@ void main() {
       await gesture.up();
       await tester.pumpAndSettle();
 
-      // 0.3.19：菜单扩到 10 项。注意带「…」的项与详情面板里的按钮文案
-      // （「编辑标签」无省略号）不同，这里必须按菜单的真实文案断言。
+      // 0.3.19 起 10 项三组；0.3.29 新增「读取音频参数」「转换为 MP3」，
+      // 独立成第四组（放在批量操作与选择/删除之间）。
+      // 注意带「…」的项与详情面板里的按钮文案（「编辑标签」无省略号）不同，
+      // 这里必须按菜单的真实文案断言。
       expect(find.text('播放'), findsOneWidget);
       expect(find.text('查看详情'), findsOneWidget);
       expect(find.text('在资源管理器中显示'), findsOneWidget,
@@ -474,12 +476,17 @@ void main() {
       expect(find.text('批量补标签…'), findsOneWidget);
       expect(find.text('批量补封面…'), findsOneWidget);
       expect(find.text('批量补歌词…'), findsOneWidget);
+      // 0.3.29 新增两项：音频参数补全 + 本地格式转换
+      expect(find.text('读取音频参数…'), findsOneWidget,
+          reason: '0.3.29 新增：FFprobe 补音频参数');
+      expect(find.text('转换为 MP3…'), findsOneWidget,
+          reason: '0.3.29 新增：本地格式转换');
       expect(find.text('加入多选'), findsOneWidget);
       expect(find.text('删除文件…'), findsOneWidget);
 
-      // 分组用的两条分隔线：三组之间各一条
-      expect(find.byType(PopupMenuDivider), findsNWidgets(2),
-          reason: '三组菜单之间应有 2 条分隔线');
+      // 分组用的分隔线：四组之间应有 3 条
+      expect(find.byType(PopupMenuDivider), findsNWidgets(3),
+          reason: '四组菜单之间应有 3 条分隔线');
 
       // 选「查看详情」应正常弹出详情（面板里的「编辑标签」按钮出现）
       await tester.tap(find.text('查看详情'));

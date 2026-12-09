@@ -1,5 +1,4 @@
-b083aea953eda47f83facf8c82cf2ae161b7cd40eb4a55c34e6783f610ce0225  MusicOrganizer-0.3.28-windows-x64.zip
-57f2865f6739cac1a294974b534a73e5f2457724bcfd9c22d15ea88f35af521b  MusicOrganizer-0.3.28-android-arm64-v8a.apk
-0e980c241af4915e9d28ccd3a9418af5a74eddf24ade3ebd55f6407b23081f8f  MusicOrganizer-0.3.28-android-x86_64.apk
-35251dd659fa61d596e5b875b9e629006692ce5489b2226c76441db231ed3fd5  MusicOrganizer-0.3.28-android-armeabi-v7a.apk
-91274225f7798479c61c0e531b15bb05e09b4523fa60c07687334f154e60459e  README.txt
+5db17799d92dcad4facd88dd5de25ab5480e126fbebbacfe143fa0ca20c527a5  MusicOrganizer-0.3.29-windows-x64.zip
+6a8d89d04ce1fe6624fe19547e9da59b1498f376ec8896408324b45bfaddd194  MusicOrganizer-0.3.29-android-arm64-v8a.apk
+5ad23171b8b0a845c15731e6a4de1ede884bf9dcffcb70ec6862de83b9f9cb9f  MusicOrganizer-0.3.29-android-x86_64.apk
+cee197a99a1e5689b91fb46afce88b994bbf291b8343453582826417351b1a98  README.txt

@@ -15,6 +15,8 @@ import '../../app/repo_changes.dart';
 import '../../app/row_geometry.dart';
 import '../../app/ui_kit.dart';
 import '../../core/match/match_queue.dart';
+import '../../core/audio/audio_convert.dart';
+import '../../core/audio/audio_meta_service.dart';
 import '../../core/task/match_runner.dart';
 import '../../core/source/aggregator.dart';
 import '../../core/match/tag_plan.dart';
@@ -85,6 +87,7 @@ class _LibraryPageState extends State<LibraryPage> {
   static const List<String> _filters = <String>['全部', '无标签', '无封面', '无歌词'];
   static const List<String> _sorts = <String>[
     '文件名', '标题', '歌手', '专辑', '大小', '修改时间', '标签完整度', '格式',
+    '码率', '采样率',
   ];
 
   final TextEditingController _search = TextEditingController();
@@ -613,6 +616,11 @@ class _LibraryPageState extends State<LibraryPage> {
         case 7:
           // 按扩展名排序（表格「格式」列用）
           r = a.ext().toLowerCase().compareTo(b.ext().toLowerCase());
+        case 8:
+          // 按码率排序：没读到参数的（0）排最后，避免空值顶到前面
+          r = _sortByValue(a.bitrateKbps, b.bitrateKbps);
+        case 9:
+          r = _sortByValue(a.sampleRate, b.sampleRate);
         default:
           r = a.name.toLowerCase().compareTo(b.name.toLowerCase());
       }
@@ -623,8 +631,20 @@ class _LibraryPageState extends State<LibraryPage> {
     setState(() => _shown = out);
   }
 
-  void _toggleSelect(Entry e) {
-    setState(() {
+  /// 数值排序：0 视为「没读到」，无论升降序都排最后。
+  ///
+  /// 为什么要这样：曲库刚扫完时大部分歌还没补音频参数（0），
+  /// 若按普通数值比较，升序时这些 0 会占满第一屏，用户以为参数全是空的。
+  static int _sortByValue(int a, int b) {
+    final bool aEmpty = a <= 0;
+    final bool bEmpty = b <= 0;
+    if (aEmpty && bEmpty) return 0;
+    if (aEmpty) return 1;
+    if (bEmpty) return -1;
+    return a.compareTo(b);
+  }
+
+  void _toggleSelect(Entry e) {    setState(() {
       if (!_selected.add(e.docId)) _selected.remove(e.docId);
       if (_selected.isEmpty) _selectMode = false;
     });
@@ -797,6 +817,131 @@ class _LibraryPageState extends State<LibraryPage> {
   /// 「处理这一首」，不是「处理当前筛选下的整屏」，所以不走勾选/筛选口径。
   Future<void> _matchSelectedFor(List<VFile> files) =>
       _matchFiles(files, ignoreMemory: false);
+
+  /// 读取音频参数（时长 / 码率 / 采样率 / 声道 / 位深 / 编码）。
+  ///
+  /// 走任务中心：可取消、可看进度。每首约 33ms（桌面实测），
+  /// 安卓要复制整个文件到临时目录，会更慢。
+  Future<void> _fillAudioMeta(List<VFile> files) async {
+    final repo = Repo.instance;
+    final store = repo.store;
+    if (store == null) {
+      moSnack(context, '还没有准备好文件访问');
+      return;
+    }
+    if (files.isEmpty) return;
+    final RunningTask? task = TaskCenter.start('读取音频参数');
+    if (task == null) {
+      moSnack(context, '已有任务在跑，请等它结束');
+      return;
+    }
+    final TaskControl control = task.control;
+    try {
+      final AudioMetaBatchResult r = await AudioMetaService.fill(
+        store,
+        files,
+        control: control,
+        onProgress: (int done, int total) {
+          control.report(done, total, '读取音频参数');
+        },
+      );
+      if (!mounted) return;
+      moSnack(context, r.summary());
+      // 参数写进了 VFile 缓存，但列表用的是 Entry 的字段，
+      // 要同步过去再刷新，否则表格里还是「—」
+      for (final VFile f in files) {
+        final Entry? e = repo.index.find(f.docId);
+        e?.applyAudioMeta(
+          durationMs: f.cachedDurationMs,
+          bitrateKbps: f.cachedBitrateKbps,
+          sampleRate: f.cachedSampleRate,
+          channels: f.cachedChannels,
+          bitDepth: f.cachedBitDepth,
+          codec: f.cachedCodec,
+        );
+      }
+      _applyFilter();
+    } finally {
+      TaskCenter.finish();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 把选中的文件转成 MP3。
+  ///
+  /// 纪律（见 `core/audio/audio_convert.dart`）：
+  /// - 输出到原目录，文件名 = 原名 + `.mp3`，**绝不覆盖原文件**
+  /// - 已经是 MP3 的自动跳过（有损转有损每转一次伤一次）
+  Future<void> _convertToMp3(List<VFile> files) async {
+    final store = Repo.instance.store;
+    if (store == null) {
+      moSnack(context, '还没有准备好文件访问');
+      return;
+    }
+    if (files.isEmpty) return;
+
+    // 先让用户选码率：默认 192
+    final int? bitrate = await showDialog<int>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('转换为 MP3'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            const Text('输出到原文件所在目录，不覆盖原文件。'),
+            const SizedBox(height: 12),
+            const Text('码率：'),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: <Widget>[
+                for (final int b in AudioConvert.bitrateOptions)
+                  ChoiceChip(
+                    label: Text('$b kbps'),
+                    selected: b == AudioConvert.defaultBitrate,
+                    onSelected: (_) => Navigator.of(ctx).pop(b),
+                  ),
+              ],
+            ),
+          ],
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+        ],
+      ),
+    );
+    if (bitrate == null || !mounted) return;
+
+    final RunningTask? task = TaskCenter.start('转换为 MP3');
+    if (task == null) {
+      moSnack(context, '已有任务在跑，请等它结束');
+      return;
+    }
+    final TaskControl control = task.control;
+    try {
+      final ConvertBatchResult r = await AudioConvert.convertBatch(
+        store,
+        files,
+        target: AudioTargetFormat.mp3,
+        bitrateKbps: bitrate,
+        control: control,
+        onProgress: (int done, int total) {
+          control.report(done, total, '转换为 MP3');
+        },
+      );
+      if (!mounted) return;
+      moSnack(context, r.summary());
+      // 产物是新文件，要让扫描把它们收进来
+      if (r.ok > 0) await _scan();
+    } finally {
+      TaskCenter.finish();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   /// 真正的匹配执行体：只认传进来的文件列表，不再自己决定处理谁。
   Future<void> _matchFiles(List<VFile> files,
@@ -1621,6 +1766,8 @@ class _LibraryPageState extends State<LibraryPage> {
     MoTableColumn(key: 2, label: '歌手', flex: 18, minWidth: 80),
     MoTableColumn(key: 3, label: '专辑', flex: 20, minWidth: 90),
     MoTableColumn(key: 7, label: '格式', flex: 8, minWidth: 48, align: TextAlign.center),
+    MoTableColumn(key: 8, label: '码率', flex: 9, minWidth: 62, align: TextAlign.right),
+    MoTableColumn(key: 9, label: '采样率', flex: 9, minWidth: 64, align: TextAlign.right),
     MoTableColumn(key: 4, label: '大小', flex: 10, minWidth: 62, align: TextAlign.right),
     MoTableColumn(key: 5, label: '修改时间', flex: 14, minWidth: 96, align: TextAlign.right),
   ];
@@ -1967,6 +2114,11 @@ class _LibraryPageState extends State<LibraryPage> {
         _ctxItem('batch_cover', '批量补封面…', Icons.image_outlined),
         _ctxItem('batch_lyrics', '批量补歌词…', Icons.lyrics_outlined),
         const PopupMenuDivider(),
+        _ctxItem('audio_meta', '读取音频参数…', Icons.graphic_eq,
+            enabled: hasFile),
+        _ctxItem('convert', '转换为 MP3…', Icons.swap_horiz,
+            enabled: hasFile),
+        const PopupMenuDivider(),
         _ctxItem('select', '加入多选', Icons.check_circle_outline),
         _ctxItem('delete', '删除文件…', Icons.delete_outline,
             shortcut: 'Delete', danger: true, enabled: hasFile),
@@ -1996,6 +2148,10 @@ class _LibraryPageState extends State<LibraryPage> {
         if (f != null) _push(CoversPage(files: <VFile>[f]));
       case 'batch_lyrics':
         if (f != null) _push(LyricsBatchPage(files: <VFile>[f]));
+      case 'audio_meta':
+        if (f != null) await _fillAudioMeta(<VFile>[f]);
+      case 'convert':
+        if (f != null) await _convertToMp3(<VFile>[f]);
       case 'select':
         setState(() {
           _selectMode = true;
@@ -2761,6 +2917,19 @@ class _CoverRowState extends State<_CoverRow> {
         align: TextAlign.center,
         color: dim,
       ),
+      // 码率 / 采样率：还没补参数时显示「—」（不是 0）
+      8: MoTableCell(
+        text: e.bitrateKbps > 0 ? '${e.bitrateKbps} kbps' : '—',
+        width: 0,
+        align: TextAlign.right,
+        color: dim,
+      ),
+      9: MoTableCell(
+        text: _fmtSampleRate(e.sampleRate),
+        width: 0,
+        align: TextAlign.right,
+        color: dim,
+      ),
       4: MoTableCell(
           text: _fmtSize(e.size), width: 0, align: TextAlign.right, color: dim),
       5: MoTableCell(
@@ -2802,9 +2971,15 @@ class _CoverRowState extends State<_CoverRow> {
   }
 
 
+  /// 采样率（Hz）→ `44.1 kHz` / `48 kHz`；0 显示「—」。
+  static String _fmtSampleRate(int hz) {
+    if (hz <= 0) return '—';
+    if (hz % 1000 == 0) return '${hz ~/ 1000} kHz';
+    return '${(hz / 1000).toStringAsFixed(1)} kHz';
+  }
+
   /// 字节数 → 人读的大小（与资源管理器口径接近）。
-  static String _fmtSize(int bytes) {
-    if (bytes <= 0) return '—';
+  static String _fmtSize(int bytes) {    if (bytes <= 0) return '—';
     if (bytes < 1024) return '$bytes B';
     final double kb = bytes / 1024;
     if (kb < 1024) return '${kb.toStringAsFixed(0)} KB';
