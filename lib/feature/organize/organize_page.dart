@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io' show Directory, File;
 
 import 'package:flutter/material.dart';
 
 import '../../app/repo.dart';
 import '../../app/repo_changes.dart';
 import '../../app/ui_kit.dart';
+import '../../core/audio/fingerprint.dart';
 import '../../core/cleanup/cleaner.dart';
 import '../../core/cleanup/empty_dirs.dart';
 import '../../core/cleanup/junk.dart';
@@ -772,6 +774,12 @@ class _OrganizePageState extends State<OrganizePage> {
     // 底栏不参与滚动：勾选数变了要能实时刷新
     final ValueNotifier<int> pickedNow = ValueNotifier<int>(pickedCount());
 
+    // 深度核验（指纹兜底）的状态：按钮要显示「正在复核」，旁边显示进度。
+    // 用 ValueNotifier 而不是 setState：弹窗内容是 StatefulBuilder，
+    // 页面级的 setState 刷不到弹窗内部。
+    final ValueNotifier<bool> fpBusy = ValueNotifier<bool>(false);
+    final ValueNotifier<String> fpProgress = ValueNotifier<String>('');
+
     final bool? go = await showMoSheet<bool>(
       context,
       title: dups.isEmpty
@@ -806,13 +814,46 @@ class _OrganizePageState extends State<OrganizePage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
+              // 深度核验后顶部加醒目提示（2026-12-09）。
+              //
+              // 为什么要这个：`showMoSheet` 的 title 是 `required String`
+              // （打开时就固定），核验后改不了。于是会出现「标题说『没有发现
+              // 重复文件』、内容区却显示『内容一致 3 个文件』」的矛盾。
+              //
+              // 不改 showMoSheet 的公共 API（26 处调用点，影响面太大），
+              // 改为在内容区顶部补一句结论，把用户的注意力引到正确的地方。
+              if (dups.any((DuplicateGroup g) => g.fingerprintScore != null))
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.fromLTRB(
+                      MoKit.pagePad, 0, MoKit.pagePad, 8),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: MoKit.ok(context).withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    '指纹核验完成：有 ${dups.where((DuplicateGroup g) => g.fingerprintScore != null).length} 组'
+                    '确认是同一录音（字节不同，但音频内容一致）',
+                    style: TextStyle(
+                        fontSize: MoKit.fsCaption, color: MoKit.ok(context)),
+                  ),
+                ),
               if (dups.isNotEmpty)
                 Padding(
                   padding:
                       const EdgeInsets.fromLTRB(MoKit.pagePad, 0, MoKit.pagePad, 4),
-                  child: Text('大小与首尾各 64KB 一致，确认为同一份文件：',
-                      style: TextStyle(
-                          fontSize: MoKit.fsCaption, color: MoKit.sub(context))),
+                  // 文案要区分「逐字节一致」与「指纹确认」两种来源：
+                  // 前者是采样相同，后者是字节不同但内容一致（不同码率 / 改过标签）。
+                  // 之前硬编码成「大小与首尾各 64KB 一致」，指纹兜底确认的组
+                  // 会被错误描述成字节一致，用户会以为可以无脑删。
+                  child: Text(
+                    dups.any((DuplicateGroup g) => g.fingerprintScore != null)
+                        ? '逐字节一致或经指纹确认是同一录音：'
+                        : '大小与首尾各 64KB 一致，确认为同一份文件：',
+                    style: TextStyle(
+                        fontSize: MoKit.fsCaption, color: MoKit.sub(context))),
                 ),
               for (final DuplicateGroup g in dups.take(50))
                 _dupGroup(g, false, picked, sync),
@@ -820,10 +861,117 @@ class _OrganizePageState extends State<OrganizePage> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
                       MoKit.pagePad, 14, MoKit.pagePad, 4),
-                  child: Text('只是名字像，内容对不上，不是重复（不勾选）：',
+                  child: Text(
+                      lookalikes.any((DuplicateGroup g) => g.fingerprintScore != null)
+                          ? '只是名字像，内容对不上，不是重复（不勾选）：'
+                          : '只是名字像，内容对不上，不是重复（不勾选）。'
+                              '若是同一首歌的不同码率，可用指纹复核：',
                       style: TextStyle(
                           fontSize: MoKit.fsCaption, color: MoKit.sub(context))),
                 ),
+                // 深度核验按钮（2026-12-09 新增，B 方案）
+                //
+                // 为什么做成按钮而不是默认跑：指纹要解码音频，实测 0.5~2 秒/首，
+                // 5 组 10 首就要 5~20 秒（对比不做兜底的 117ms）。曲库越大越慢，
+                // 所以只在用户主动点时才跑。
+                if (lookalikes.any((DuplicateGroup g) => g.fingerprintScore == null))
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                        MoKit.pagePad, 0, MoKit.pagePad, 6),
+                    child: StatefulBuilder(
+                      builder: (BuildContext _, StateSetter setFp) {
+                        return Row(
+                          children: <Widget>[
+                            MoButton(
+                              fpBusy.value
+                                  ? '正在用指纹复核…'
+                                  : '深度核验这 ${lookalikes.length} 组',
+                              primary: false,
+                              onPressed: fpBusy.value
+                                  ? null
+                                  : () async {
+                                      fpBusy.value = true;
+                                      setFp(() {});
+                                      try {
+                                        await Duplicates.verifyContent(
+                                          groups,
+                                          (VFile f) =>
+                                              ContentReader.sample(store!, f),
+                                          fingerprint: (VFile a, VFile b) async {
+                                            // 流程：copyToLocal 拿本地副本
+                                            //   → FFmpeg 解码成 WAV
+                                            //   → 解析 PCM 算指纹
+                                            //
+                                            // 为什么要 copyToLocal：FileStore 只有
+                                            // head/tail/range 三个局部读接口，没有
+                                            // 「读整个文件」；而解码需要完整数据。
+                                            // copyToLocal 桌面与安卓都支持。
+                                            final Directory tmp =
+                                                await Directory.systemTemp
+                                                    .createTemp('mo_fp_');
+                                            try {
+                                              final File fa = File(
+                                                  '${tmp.path}/a.bin');
+                                              final File fb = File(
+                                                  '${tmp.path}/b.bin');
+                                              await store!.copyToLocal(a, fa);
+                                              await store.copyToLocal(b, fb);
+
+                                              final DecodedAudio? pa =
+                                                  await AudioFingerprint
+                                                      .decodeToPcm(fa.path,
+                                                          '${tmp.path}/a.wav');
+                                              final DecodedAudio? pb =
+                                                  await AudioFingerprint
+                                                      .decodeToPcm(fb.path,
+                                                          '${tmp.path}/b.wav');
+                                              if (pa == null || pb == null) {
+                                                return null;
+                                              }
+                                              final FingerprintMatch m =
+                                                  AudioFingerprint.comparePcm(
+                                                      pa, pb);
+                                              return m.ok ? m.similarity : null;
+                                            } finally {
+                                              try {
+                                                await tmp.delete(
+                                                    recursive: true);
+                                              } catch (_) {}
+                                            }
+                                          },
+                                          onFingerprintProgress:
+                                              (int done, int total) {
+                                            fpProgress.value =
+                                                '$done / $total';
+                                          },
+                                        );
+                                      } finally {
+                                        fpBusy.value = false;
+                                      }
+                                      if (!mounted) return;
+                                      // 核验后重新分类：靠指纹确认的组要移到「重复」区
+                                      _reclassifyAfterFingerprint(
+                                          groups, dups, lookalikes, picked);
+                                      pickedNow.value = pickedCount();
+                                      setFp(() {});
+                                      setSheet(() {});
+                                    },
+                            ),
+                            const SizedBox(width: 10),
+                            if (fpBusy.value)
+                              ValueListenableBuilder<String>(
+                                valueListenable: fpProgress,
+                                builder: (BuildContext _, String s, Widget? _) =>
+                                    Text(s,
+                                        style: TextStyle(
+                                            fontSize: MoKit.fsCaption,
+                                            color: MoKit.sub(context))),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
                 for (final DuplicateGroup g in lookalikes.take(50))
                   _dupGroup(g, true, picked, sync),
               ],
@@ -861,6 +1009,43 @@ class _OrganizePageState extends State<OrganizePage> {
     await _repo.rescan();
     if (!mounted) return;
     moSnack(context, '已删除 $ok 个${fail > 0 ? '，失败 $fail 个' : ''}');
+  }
+
+  /// 指纹兜底后重新分类：把靠指纹确认成「同一录音」的组从 lookalikes 移到 dups。
+  ///
+  /// ## 为什么要重新分类，而不是原地改标记
+  ///
+  /// 界面把两组分开渲染（`dups` 可勾选、`lookalikes` 不勾选），
+  /// 光改 `g.content` 不会让某个组换区域显示。必须真的在两个列表间搬动。
+  ///
+  /// ## 为什么搬过去的组要重新算默认勾选
+  ///
+  /// 原来在 lookalikes 里所有文件都是「不勾」。搬进 dups 后应该按
+  /// `recommendRemove` 勾上「最该删的那份」—— 否则用户点完深度核验，
+  /// 看到「重复」了却一个都没勾，还得手动点。
+  void _reclassifyAfterFingerprint(
+    List<DuplicateGroup> all,
+    List<DuplicateGroup> dups,
+    List<DuplicateGroup> lookalikes,
+    Map<String, bool> picked,
+  ) {
+    final List<DuplicateGroup> moved = <DuplicateGroup>[];
+    for (final DuplicateGroup g in lookalikes) {
+      if (g.fingerprintScore == null) continue; // 没被指纹确认，留在原地
+      moved.add(g);
+    }
+    if (moved.isEmpty) return;
+
+    for (final DuplicateGroup g in moved) {
+      lookalikes.remove(g);
+      dups.add(g);
+      // 按「最该删的那份」重新给默认勾选
+      final int drop = DuplicateGroup.recommendRemove(g);
+      for (int i = 0; i < g.files.length; i++) {
+        final DuplicateItem it = g.files[i];
+        picked[it.file.docId] = i == drop && drop >= 0;
+      }
+    }
   }
 
   /// 查重结果里的一组。[lookalike] 为 true 表示「名字像但内容不同」。

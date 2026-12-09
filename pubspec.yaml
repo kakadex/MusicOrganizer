@@ -4,7 +4,7 @@ publish_to: 'none'
 
 # version: X.Y.Z+NNN（build 号 = versionCode，须为整数）。
 # 内容哈希后缀不进本行，由 tools/stamp-version.dart 写入 lib/core/version.dart。
-version: 0.3.27+243
+version: 0.3.28+244
 
 environment:
   sdk: ^3.13.7
@@ -18,7 +18,8 @@ dependencies:
   shared_preferences: ^2.3.4
   url_launcher: ^6.3.1
   fluent_ui: 4.18.1
-
+  chromaprint_dart: ^1.0.0+1
+  ffmpeg_kit_flutter_new_audio: ^3.0.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

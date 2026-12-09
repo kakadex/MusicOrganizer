@@ -34,6 +34,13 @@ class DuplicateGroup {
   /// 内容核验结果（[contentUnknown] / [contentSame] / [contentDiff]）。
   int content = DuplicateGroup.contentUnknown;
 
+  /// 声学指纹复核的相似度（0..1）；null 表示没跑过指纹兜底。
+  ///
+  /// 只在「深度核验」（用户手动触发）且字节比对判为不同时才会被填上。
+  /// 有值说明这一组是**靠指纹**才确认成同一录音的 —— 界面上可以据此
+  /// 显示「指纹确认」，让用户知道这不是逐字节一致。
+  double? fingerprintScore;
+
   /// 这一组最多能省多少空间（全部删掉只剩一个）。
   int wastedBytes() {
     int total = 0;
@@ -161,9 +168,23 @@ class DuplicateGroup {
   }
 
   /// 内容核验结果的一句话说明；未核验返回空串。
+  ///
+  /// 三种情况要分开说，因为**可信度不同**：
+  /// - 逐字节一致：最硬的证据；
+  /// - **指纹确认**：字节不同但声学指纹判定是同一录音（不同码率 / 改过标签），
+  ///   可信但不如逐字节；文案里带上相似度让用户自己判断；
+  /// - 内容不同：只是名字像。
   static String contentLabel(DuplicateGroup? group) {
     if (group == null) return '';
-    if (group.content == contentSame) return '内容一致（首尾采样相同）';
+    final double? fp = group.fingerprintScore;
+    if (group.content == contentSame) {
+      // 有指纹分 = 靠指纹才确认的，不能说成「采样相同」
+      if (fp != null) {
+        return '同一录音（指纹相似度 ${(fp * 100).round()}%，'
+            '字节不同但内容一致）';
+      }
+      return '内容一致（首尾采样相同）';
+    }
     if (group.content == contentDiff) return '内容不同（只是名字像）';
     return '';
   }

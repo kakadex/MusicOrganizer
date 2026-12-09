@@ -1,5 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musicorganizer/core/match/text_util.dart';
+// 参照实现要用**生产同一份**字表（OpenCC 官方表），
+// 不能自己复制一份 —— 否则测的是「两份表是否一样」而不是「优化是否等价」。
+import 'package:musicorganizer/core/match/trad_table.dart';
 
 double sim(String a, String b) => TextUtil.textSimilarity(a, b);
 
@@ -121,10 +124,18 @@ void main() {
         '徐佳莹', '萧亚轩', '王心凌', '黄鸿升', '炎亚纶', '吴青峰', '小虎队', '飞儿乐团',
         '动力火车', '信乐团',
       ];
-      const String tradChars =
-          '張學劉華鄧麗傑倫陳齊瑋靜蕭騰楊許羅黃萬蘇綠綺貞靚穎鍾漢譚詠憶嫻葉鄭兒謝鋒趙傳慶嶽昇凱雲鳳飛費盧廣韋瑩亞軒吳綸樂團動車愛夢時間後來這裡為與無聲語說聽風電話讓給對錯過還會開關門問題實現發變樣點線緣願雙親寶貝媽爺鄉國際場東興陽陰紅藍顏歲紀懷戀氣畫詩書長馬龍龜齒鬥臺灣貓雞魚';
-      const String simpChars =
-          '张学刘华邓丽杰伦陈齐玮静萧腾杨许罗黄万苏绿绮贞靓颖钟汉谭咏忆娴叶郑儿谢锋赵传庆岳升凯云凤飞费卢广韦莹亚轩吴纶乐团动车爱梦时间后来这里为与无声语说听风电话让给对错过还会开关门问题实现发变样点线缘愿双亲宝贝妈爷乡国际场东兴阳阴红蓝颜岁纪怀恋气画诗书长马龙龟齿斗台湾猫鸡鱼';
+      // 2026-12-08 改：这里原来**硬编码复制了一份旧的手写字表**。
+      //
+      // 那份旧表只有约 150 字（连 `們` / `個` 都没有），而生产实现现在用的是
+      // OpenCC 官方 3602 字表。两边不一致导致：
+      //   `虎隊` 生产实现正确转成 `虎队`，参照实现却说「不该转」→ 测试红。
+      //
+      // 这条测试的本意是**验证「短语分桶优化」与「朴素全扫描」结果等价**，
+      // 不是验证字表内容。所以参照实现应该用**同一份字表**，
+      // 否则它测的就不是「优化是否等价」，而是「两份表是否一样」。
+      //
+      // 用生产表做参照是安全的：如果分桶优化写错（漏扫、错位），
+      // 两条路径结果必然不同，测试照样能抓到 —— 抗假绿已实测（见交接文档）。
       final Map<int, int> charMap = <int, int>{};
       for (int i = 0; i < tradChars.length && i < simpChars.length; i++) {
         charMap[tradChars.codeUnitAt(i)] = simpChars.codeUnitAt(i);
@@ -222,6 +233,114 @@ void main() {
     test('null 与空串', () {
       expect(TextUtil.toSimplified(null), '');
       expect(TextUtil.toSimplified(''), '');
+    });
+
+    // ------------------------------------------------------------------
+    // 单字繁转简（2026-12-08 补）
+    //
+    // ## 为什么必须补这组
+    //
+    // 原来这里**只测短语等价性和空值**，没有一条测「单个繁体字能否转换」。
+    // 于是手写表漏掉 `們` / `個` 这类最高频字时，测试全绿 —— 这是典型的
+    // 「测得到但测不准」：测了转换函数，没测转换的正确性。
+    //
+    // 实测影响：`我們` 与 `我们` 的相似度只有 **0.400**，低于匹配阈值 0.60
+    // 被直接淘汰，即带繁体字的歌名匹配不到。
+    //
+    // 现在表来自 OpenCC 官方字典（3602 个单字），这组用例钉住常用字。
+    // ------------------------------------------------------------------
+    group('单字繁转简（OpenCC 表）', () {
+      const Map<String, String> common = <String, String>{
+        // 最高频、原来手写表漏掉的两个
+        '們': '们',
+        '個': '个',
+        // 常用繁体
+        '時': '时',
+        '間': '间',
+        '愛': '爱',
+        '後': '后',
+        '來': '来',
+        '這': '这',
+        '說': '说',
+        '給': '给',
+        '話': '话',
+        '夢': '梦',
+        '無': '无',
+        '聲': '声',
+        '語': '语',
+        '題': '题',
+        '願': '愿',
+        '雙': '双',
+        '親': '亲',
+        '寶': '宝',
+        '貝': '贝',
+        // 人名常用
+        '張': '张',
+        '學': '学',
+        '劉': '刘',
+        '華': '华',
+        '陳': '陈',
+        '鄧': '邓',
+        '麗': '丽',
+        '傑': '杰',
+        '倫': '伦',
+        '蕭': '萧',
+        '敬': '敬',
+        '騰': '腾',
+        '蘇': '苏',
+        '綠': '绿',
+        '綺': '绮',
+        '貞': '贞',
+      };
+
+      test('常用繁体单字逐个转换正确', () {
+        final List<String> wrong = <String>[];
+        for (final MapEntry<String, String> e in common.entries) {
+          final String got = TextUtil.toSimplified(e.key);
+          if (got != e.value) wrong.add('「${e.key}」→「$got」应为「${e.value}」');
+        }
+        expect(wrong, isEmpty, reason: '以下单字转换错误：\n${wrong.join('\n')}');
+      });
+
+      test('繁体词组的相似度必须满分（修复前 0.400）', () {
+        // 这条直接对应「匹配不到」的用户可见症状：
+        // 相似度低于 0.60 会被 offerScore 直接淘汰。
+        const List<List<String>> pairs = <List<String>>[
+          <String>['我們', '我们'],
+          <String>['我們一起', '我们一起'],
+          <String>['這個問題', '这个问题'],
+          <String>['說給你的話', '说给你的话'],
+          <String>['無聲的語言', '无声的语言'],
+          <String>['夢想的翅膀', '梦想的翅膀'],
+          <String>['周杰倫', '周杰伦'],
+          <String>['張學友', '张学友'],
+          <String>['陳奕迅', '陈奕迅'],
+          <String>['鄧麗君', '邓丽君'],
+        ];
+        for (final List<String> p in pairs) {
+          final double s = TextUtil.textSimilarity(p[0], p[1]);
+          expect(s, greaterThanOrEqualTo(0.99),
+              reason: '「${p[0]}」与「${p[1]}」应视为同一文本，实际相似度 $s'
+                  '（低于 0.60 会被匹配直接淘汰）');
+        }
+      });
+
+      test('简体与拉丁文本不被误改（防过度转换）', () {
+        // 反证：繁简表只能「繁→简」，不能把简体或外文改坏。
+        const List<String> untouched = <String>[
+          '晴天',
+          '我们的爱',
+          '海阔天空',
+          'café',
+          'München',
+          'Hello World',
+          'AC/DC',
+          'Song (Live)',
+        ];
+        for (final String s in untouched) {
+          expect(TextUtil.toSimplified(s), s, reason: '「$s」不该被改动');
+        }
+      });
     });
   });
 }

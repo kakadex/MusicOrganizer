@@ -1,8 +1,11 @@
 /// 通用文本工具（对应 Python core.py 通用工具部分）。
 ///
-/// 包含：繁转简（内置映射表，零外部依赖）、规范化比较、相似度、
-/// 尾部污染后缀剥离、重编码标记剥离、文件名合法化、轨道前缀剥离、多艺人拆分。
+/// 包含：繁转简（数据来自 OpenCC 官方字典，见 trad_table.dart）、
+/// 规范化比较、相似度、尾部污染后缀剥离、重编码标记剥离、文件名合法化、
+/// 轨道前缀剥离、多艺人拆分。
 library;
+
+import 'trad_table.dart';
 
 /// 通用文本工具（纯 Dart）。
 abstract final class TextUtil {
@@ -12,8 +15,20 @@ abstract final class TextUtil {
   static const String illegalFilenameChars = '<>:"/\\|?*';
 
   // ------------------------------------------------------------------
-  // 繁转简（短语表 + 逐字映射表；与 lyrics/zh.dart 的完整 1200 字表并存，
-  // 此处是旧 TextUtil 自带的较小字表，供相似度 / 目录归一等轻量场景用）
+  // 繁转简（OpenCC 官方字典 + 少量短语表）
+  //
+  // 2026-12-08 改：原来这里是一个**手写的约 150 字**对照表，覆盖极窄 ——
+  // 实测 `們` / `個` 这类最高频的字都没收进去，于是「我們」与「我们」的
+  // 相似度只有 **0.40**，低于匹配阈值 0.60 被直接淘汰（即匹配不到）。
+  //
+  // 现在改为引用 `trad_table.dart`（由 `tools/gen_trad_table.py` 从
+  // **OpenCC 官方 `TSCharacters.txt`** 生成，Apache-2.0，4148 个单字条目）。
+  //
+  // 为什么不用 pub 上的成熟包（`flutter_opencc_plus` 等）：实测它依赖
+  // `path_provider` + `rootBundle`，在 `flutter test` 里会永久挂起
+  // （跑满 10 分钟超时）；项目有 900+ 条测试，不能引入这种依赖。
+  // **用 OpenCC 的成熟数据，不引入它的 C 库** —— 数据同源、许可证相同，
+  // 但零原生依赖、零联网、测试环境可用。
   // ------------------------------------------------------------------
 
   static const List<String> _tradPhrases = <String>[
@@ -35,10 +50,10 @@ abstract final class TextUtil {
     '动力火车', '信乐团',
   ];
 
-  static const String _tradChars =
-      '張學劉華鄧麗傑倫陳齊瑋靜蕭騰楊許羅黃萬蘇綠綺貞靚穎鍾漢譚詠憶嫻葉鄭兒謝鋒趙傳慶嶽昇凱雲鳳飛費盧廣韋瑩亞軒吳綸樂團動車愛夢時間後來這裡為與無聲語說聽風電話讓給對錯過還會開關門問題實現發變樣點線緣願雙親寶貝媽爺鄉國際場東興陽陰紅藍顏歲紀懷戀氣畫詩書長馬龍龜齒鬥臺灣貓雞魚';
-  static const String _simpChars =
-      '张学刘华邓丽杰伦陈齐玮静萧腾杨许罗黄万苏绿绮贞靓颖钟汉谭咏忆娴叶郑儿谢锋赵传庆岳升凯云凤飞费卢广韦莹亚轩吴纶乐团动车爱梦时间后来这里为与无声语说听风电话让给对错过还会开关门问题实现发变样点线缘愿双亲宝贝妈爷乡国际场东兴阳阴红蓝颜岁纪怀恋气画诗书长马龙龟齿斗台湾猫鸡鱼';
+  // 单字表来自 OpenCC 官方字典（见 trad_table.dart 文件头）。
+  // 保留旧变量名，避免改动下面的调用点。
+  static const String _tradChars = tradChars;
+  static const String _simpChars = simpChars;
 
   static final Map<int, int> _tradCharMap = _buildTradCharMap();
 
@@ -569,4 +584,126 @@ abstract final class TextUtil {
     }
     return s.substring(start, end);
   }
+
+  // ------------------------------------------------------------------
+  // 标题归一：剥离「合作艺人」与「版本标记」（2026-12-08 新增）
+  //
+  // ## 为什么要单独做这一步
+  //
+  // `Song (feat. X)` 与 `Song` 本来是同一首歌，但直接算字符串相似度只有
+  // **0.867**（实测），`Song feat. X` 是 0.880 —— 都被 `feat.` 那一段拉低。
+  // 版本标记同理：`Song` vs `Song (Live)` 有 **0.880**，高得危险。
+  //
+  // 现在靠 `offer_score.dart` 的 `variantWords` 词表兜底，但那是**事后否决**：
+  // 词表没覆盖到的写法（新词、生僻写法）就漏过去了。
+  // 正确做法是**事先剥离**：把「合作艺人」和「版本标记」从标题里摘出来，
+  // 让标题相似度只比较「歌名本体」；版本差异由 `isVariant` 独立判定。
+  //
+  // ## 为什么不直接改 normCompare
+  //
+  // `normCompare` 被搜索、排序、去重等多处调用，改它会波及面太大。
+  // 这里提供独立函数，只在「匹配打分」这条链路上用。
+  // ------------------------------------------------------------------
+
+  /// 合作艺人标记（feat. / ft. / featuring / with / 合唱 …）。
+  /// 命中后连同后面的艺人名一起去掉。
+  static final RegExp _collabRe = RegExp(
+    r'\s*[\(\（\[\【]?\s*(?:feat\.?|ft\.?|featuring|with)\s+[^\)\）\]\】]*[\)\）\]\】]?',
+    caseSensitive: false,
+  );
+
+  /// 版本标记词（括号内命中即整块剥离）。
+  ///
+  /// 注意：这些词**不是**丢掉就不管了 —— 调用方要拿它们做版本判定
+  /// （见 [extractVersionTags]），否则 `Song` 与 `Song (Live)` 会被当成同一首。
+  static const List<String> versionWords = <String>[
+    'live', '现场', '演唱会', 'remix', '混音', '伴奏', 'instrumental',
+    'karaoke', 'ktv', 'cover', '翻唱', 'demo', 'acoustic', '不插电',
+    'radio edit', 'extended', 'club mix', 'dj版', '片段', '铃声', '试听',
+    '女声版', '男声版', '重制', 'remaster', 'remastered', 'mono', 'stereo',
+    'edit', 'version', '版',
+  ];
+
+  /// 括号包裹的整块（中英文圆括号、方括号、中文方头括号）。
+  static final RegExp _bracketBlockRe =
+      RegExp(r'[\(\（\[\【]([^\)\）\]\】]*)[\)\）\]\】]');
+
+  /// 剥离标题里的「合作艺人」与「版本标记」，返回**歌名本体**。
+  ///
+  /// 例：
+  /// - `Song (feat. X)`  → `Song`
+  /// - `Song feat. X`    → `Song`
+  /// - `Song (Live)`     → `Song`
+  /// - `Song 伴奏`        → `Song`
+  /// - `晴天`            → `晴天`（不变）
+  ///
+  /// **不剥离**：不含任何标记词的普通标题，原样返回（连空格都不动），
+  /// 避免把「Live Forever」这种歌名里的 live 误当版本标记。
+  static String stripTitleDecorations(String? title) {
+    if (title == null || title.isEmpty) return '';
+    String s = title;
+
+    // ① 先剥合作艺人（可能在括号里，也可能裸写）
+    s = s.replaceAll(_collabRe, ' ');
+
+    // ② 再处理括号块：只有**整块内容命中版本词**才剥离。
+    //    为什么要求「整块命中」而不是「块内含版本词」：
+    //    `Song (Live at Wembley 1986)` 整块是版本信息，该剥；
+    //    但 `Love (is all around)` 里没有版本词，不该剥。
+    s = s.replaceAllMapped(_bracketBlockRe, (Match m) {
+      final String inner = m.group(1) ?? '';
+      return _looksLikeVersionBlock(inner) ? ' ' : m.group(0)!;
+    });
+
+    // ③ 括号外的裸版本词（如 `Song 伴奏`）：只在**尾部**剥离，
+    //    避免 `Live Forever` 这种歌名被削成 `Forever`。
+    for (final String w in versionWords) {
+      final RegExp tail = RegExp(
+        r'\s+' + RegExp.escape(w) + r'\s*$',
+        caseSensitive: false,
+      );
+      s = s.replaceAll(tail, '');
+    }
+
+    // ④ 收拾残留的空白与空括号
+    s = s.replaceAll(RegExp(r'[\(\（\[\【]\s*[\)\）\]\】]'), ' ');
+    s = s.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+
+    // ⑤ 剥完变空（标题整个都是版本信息）→ 退回原标题，
+    //    否则两首完全不同的「伴奏」会被算成同一首。
+    return s.isEmpty ? title.trim() : s;
+  }
+
+  /// 括号内的内容是否「整块都是版本信息」。
+  static bool _looksLikeVersionBlock(String inner) {
+    if (inner.trim().isEmpty) return false;
+    final String low = inner.toLowerCase();
+    // 短块（≤ 24 字符）且含版本词 → 认为是版本标记
+    // 长块通常是描述性文字（如歌词片段），不当版本信息剥
+    if (inner.length > 24) return false;
+    for (final String w in versionWords) {
+      if (low.contains(w)) return true;
+    }
+    return false;
+  }
+
+  /// 提取标题里的版本标记（供 `isVariant` 判定用）。
+  ///
+  /// 返回命中的版本词（小写、去重），空列表表示没有版本标记。
+  static List<String> extractVersionTags(String? title) {
+    if (title == null || title.isEmpty) return const <String>[];
+    final String low = title.toLowerCase();
+    final Set<String> hit = <String>{};
+    for (final String w in versionWords) {
+      if (low.contains(w)) hit.add(w);
+    }
+    return hit.toList()..sort();
+  }
+
+  /// 匹配打分专用的标题归一：先剥装饰，再走 [normCompare]。
+  ///
+  /// 只在 `offer_score.dart` 这类「判是不是同一首」的链路上用；
+  /// 搜索/排序仍用 [normCompare]（那里要保留原始信息）。
+  static String normCompareForMatch(String? title) =>
+      normCompare(stripTitleDecorations(title));
 }

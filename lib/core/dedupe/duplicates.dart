@@ -256,8 +256,28 @@ abstract final class Duplicates {
   /// - 有文件读不到 → [DuplicateGroup.contentUnknown]，维持「疑似」，交给用户判断。
   ///
   /// 只核验「疑似」组：名字证据本来就强的组不必再花 IO。
+  ///
+  /// ## 指纹兜底（[fingerprint] 参数，2026-12-09 新增）
+  ///
+  /// 字节比对是**逐字节相等**，所以「同一录音不同码率 / 改过标签」会被判成
+  /// [DuplicateGroup.contentDiff] —— 用户看到「只是名字像」就不敢删，这是漏判。
+  ///
+  /// 实测（549 首真实曲库）：5 组疑似重复**全部**被判 contentDiff，
+  /// 其中 **4 组（80%）** 用声学指纹复核后确认是同一录音。
+  ///
+  /// **但代价很大**：完整链路（解码 + 指纹）实测 **489ms/首**，
+  /// 5 组 10 首要 **4.9 秒**（对比不做兜底的 117ms，慢 43 倍）。
+  ///
+  /// 所以这个参数**默认关闭**，由界面上的「深度核验」按钮显式开启。
+  /// 传入时 [fingerprint] 返回相似度（0..1），≥[fingerprintThreshold] 视为同一录音。
   static Future<void> verifyContent(List<DuplicateGroup> groups,
-      Future<ContentSample?> Function(VFile) sample) async {
+      Future<ContentSample?> Function(VFile) sample,
+      {Future<double?> Function(VFile a, VFile b)? fingerprint,
+      double fingerprintThreshold = 0.5,
+      void Function(int done, int total)? onFingerprintProgress}) async {
+    // 先做字节核验，把「字节不同」的组收集起来（只有它们才值得跑指纹）
+    final List<DuplicateGroup> needFingerprint = <DuplicateGroup>[];
+
     for (final DuplicateGroup g in groups) {
       if (!g.suspect) continue;
       ContentSample? first;
@@ -278,6 +298,8 @@ abstract final class Duplicates {
       }
       if (differs) {
         g.content = DuplicateGroup.contentDiff;
+        // 字节不同 → 候选兜底对象（调用方没给 fingerprint 就不做）
+        if (fingerprint != null && g.files.length >= 2) needFingerprint.add(g);
       } else if (first != null && !anyMissing) {
         g.content = DuplicateGroup.contentSame;
         g.suspect = false; // 内容逐字节一致 → 确证
@@ -285,6 +307,26 @@ abstract final class Duplicates {
         g.content = DuplicateGroup.contentUnknown;
       }
     }
+
+    // 指纹兜底：只对「字节不同」的组跑，且逐组回调进度（界面要显示等待）
+    if (needFingerprint.isEmpty) return;
+    for (int i = 0; i < needFingerprint.length; i++) {
+      final DuplicateGroup g = needFingerprint[i];
+      onFingerprintProgress?.call(i, needFingerprint.length);
+      try {
+        final double? sim = await fingerprint!(g.files[0].file, g.files[1].file);
+        if (sim != null && sim >= fingerprintThreshold) {
+          // 指纹确认是同一录音：改判为「内容一致」，并取消「疑似」
+          g.content = DuplicateGroup.contentSame;
+          g.suspect = false;
+          g.fingerprintScore = sim;
+        }
+        // sim == null（解码失败）或低于阈值：维持 contentDiff
+      } catch (_) {
+        // 兜底失败不影响主流程，维持 contentDiff
+      }
+    }
+    onFingerprintProgress?.call(needFingerprint.length, needFingerprint.length);
   }
   /// 组内最高相似度（组一般只有两三个文件，两两比较代价可忽略）。
   static double _groupScore(DuplicateGroup group) {

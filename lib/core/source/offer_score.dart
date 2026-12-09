@@ -72,7 +72,19 @@ OfferScore scoreDetail({
   if (isVariant(candidateTitle, localTitle)) {
     return OfferScore(-1, reason: '候选是另一个版本（伴奏 / 现场 / remix …）');
   }
-  final double ts = TextUtil.textSimilarity(TextUtil.safeStr(localTitle), candidateTitle);
+  // 2026-12-08：标题相似度**在剥离装饰后**计算。
+  //
+  // 为什么改这里：`Song (feat. X)` 与 `Song` 原本只有 0.867、`Song (Live)`
+  // 是 0.880 —— `feat.` / `(Live)` 这些**不属于歌名本体**的字把分数拉低了。
+  // 剥离后都是 1.000，只比较歌名本体。
+  //
+  // 为什么剥离不会漏掉版本差异：**上一行的 `isVariant` 已经先判过了**。
+  // 版本词表命中就直接否决，走不到这里；能走到这里的，说明两边的版本
+  // 标记一致（或都没有）。这个先后顺序是刻意保留的，别调换。
+  final double ts = TextUtil.textSimilarity(
+    TextUtil.stripTitleDecorations(TextUtil.safeStr(localTitle)),
+    TextUtil.stripTitleDecorations(candidateTitle),
+  );
   if (ts < 0.60) {
     return OfferScore(-1, reason: '标题差异过大');
   }

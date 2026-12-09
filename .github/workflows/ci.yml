@@ -165,6 +165,25 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      # 缓存 ffmpeg_kit 的预编译原生库（2026-12-09 新增）。
+      #
+      # 为什么需要：`ffmpeg_kit_flutter_new_audio` 在**首次构建**时会从
+      # GitHub releases 下载约 12 MB 的预编译库。仓库里没有它们，
+      # 所以每个新 runner 都会重新下一次 —— 既慢又依赖 GitHub 可达性。
+      #
+      # 路径来自实测：库落在 `build/windows/x64/plugins/<插件名>/` 下
+      # （不是在项目根的 build/ffmpeg_kit，第一版写错了，已修正）。
+      #
+      # 缓存 key 带 pubspec.lock 的哈希：依赖版本变了就自动失效，
+      # 不会用到过期的库。
+      - name: Cache ffmpeg_kit native libraries
+        uses: actions/cache@v4
+        with:
+          path: build/windows/x64/plugins/ffmpeg_kit_flutter_new_audio
+          key: ffmpeg-kit-windows-${{ hashFiles('pubspec.lock') }}
+          restore-keys: |
+            ffmpeg-kit-windows-
+
       - name: Generate test audio fixtures
         shell: pwsh
         run: python tools/gen_test_audio.py "$env:RUNNER_TEMP\mo-test-audio"
