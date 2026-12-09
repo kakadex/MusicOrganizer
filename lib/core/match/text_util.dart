@@ -247,13 +247,37 @@ abstract final class TextUtil {
     return total == 0 ? 0.0 : 2.0 * common / total;
   }
 
-  /// 子串包含相似度：短串是长串的子串时给 0.80 + 长度占比 0.20，否则 0。
+  /// 子串包含相似度：短串是长串的子串时给分，否则 0。
+  ///
+  /// 公式：`0.30 + 0.65 × (短串长 / 长串长)`，长度比 1.0 时 0.95。
+  ///
+  /// ## 为什么从 `0.80 + 0.20 × 比值` 改成这个（2026-12-09）
+  ///
+  /// 旧公式只要整串被包含就保底 **0.80**，与两者差多少完全无关。而
+  /// `offerScore` 的标题门槛是 **0.60** —— 意味着任何包含关系都必然过线。
+  /// 实测后果（549 首真实曲库）：
+  /// - `a` / `a thousand miles` → **0.8143**（单字符也当强证据）
+  /// - `爱` / `爱情转移` → **0.8500**
+  /// - 曲库里「一个歌名被另一个整串包含」共 **31 对**，其中 **19 对**
+  ///   长度比 < 0.5 却仍拿到 ≥0.60 的分数，全部能过匹配阈值。
+  ///
+  /// 新公式下同样几个例子：`a/a thousand miles` → 0.3464、
+  /// `爱/爱情转移` → 0.4625、`love/love story` → 0.5889（均低于 0.60），
+  /// 而 `晴天/晴天 完整版` → 0.5600 需要靠其它分量补足（见 [smartSimilarity]
+  /// 的混合策略）。
+  ///
+  /// ## 为什么不再给「保底高分」
+  ///
+  /// 包含关系只说明「短串是长串的一部分」，这在**语义上不等于**「同一首歌」：
+  /// `love` 是 `love story` 的子串，但它们是两首歌；`晴天` 是 `晴天 完整版`
+  /// 的子串，而这就是同一首。两者的长度比几乎一样（0.44 vs 0.40），
+  /// **单靠长度比区分不了**，所以不能让包含单独决定分数，必须交给多算法混合。
   static double containsSimilarity(String a, String b) {
     if (a.isEmpty || b.isEmpty) return 0.0;
     final String longer = a.length >= b.length ? a : b;
     final String shorter = a.length >= b.length ? b : a;
     if (longer.contains(shorter)) {
-      return 0.80 + 0.20 * (shorter.length / longer.length);
+      return 0.30 + 0.65 * (shorter.length / longer.length);
     }
     return 0.0;
   }

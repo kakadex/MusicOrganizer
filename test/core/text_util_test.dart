@@ -33,9 +33,42 @@ void main() {
   });
 
   test('子串包含', () {
-    expect(sim('晴天', '晴天 完整版'), greaterThanOrEqualTo(0.8));
-    expect(TextUtil.containsSimilarity('晴天', '晴天完整版'),
-        greaterThanOrEqualTo(0.8));
+    // 2026-12-09：包含分公式从 `0.80 + 0.20×比值` 收紧为 `0.30 + 0.65×比值`。
+    // 旧公式只要整串被包含就保底 0.80，而 offerScore 的标题门槛是 0.60，
+    // 等于任何包含关系都必然过线（实测 `a` vs `a thousand miles` 拿 0.8143）。
+    //
+    // 收紧后单独的包含分不足以证明「同一首歌」，要由 smartSimilarity 的
+    // 多算法混合来补足：
+    //   `晴天` vs `晴天 完整版`：包含分 0.30+0.65×(2/7) = 0.4857，
+    //   但字符残差 / 编辑距离 / bigram 都很高，综合分仍在 0.56 左右。
+    // 所以这里不再断言「≥0.8」，改为断言两层语义。
+    //
+    // 第一层：包含分本身按长度比线性给分，不再有 0.80 保底。
+    // 「晴天完整版」是 5 个字符，长度比 2/5 = 0.4 → 0.30 + 0.65×0.4 = 0.56
+    expect(TextUtil.containsSimilarity('晴天', '晴天完整版'), closeTo(0.56, 1e-9));
+    // 第二层：包含关系仍然被识别出来（分数 > 0），不会退化成「完全不像」。
+    expect(TextUtil.containsSimilarity('晴天', '晴天完整版'), greaterThan(0.0));
+    // 第三层：整串相同时取公式上限 0.95（长度比 1.0），不是 1.0 ——
+    // 完全相等由 smartSimilarity 的 `a == b` 分支直接返回 1.0，
+    // 包含分只是其中一路证据，不负责表达「完全相同」。
+    expect(TextUtil.containsSimilarity('晴天', '晴天'), 0.95);
+  });
+
+  test('包含分随长度比伸缩（收紧后不再有 0.80 保底）', () {
+    // 旧公式：无论差多少，只要包含就 ≥0.80。
+    // 新公式：长度比 0.1 时 0.365，长度比 1.0 时 0.95。
+    final double veryShort = TextUtil.containsSimilarity('a', 'abcdefghij');
+    final double halfLength = TextUtil.containsSimilarity('abcde', 'abcdefghij');
+    final double sameLength = TextUtil.containsSimilarity('abcdefghij', 'abcdefghij');
+
+    // 关键判据：短串被长串包含时，分数必须**低于** offerScore 的 0.60 门槛，
+    // 否则单字符就能当强证据（这正是本次要修的问题）。
+    expect(veryShort, lessThan(0.60));
+    // 长度比越高分越高 —— 保证不是"全压平"，仍保有区分力。
+    expect(veryShort < halfLength, isTrue);
+    expect(halfLength < sameLength, isTrue);
+    // 完全相同时取公式上限。
+    expect(sameLength, 0.95);
   });
 
   test('splitArtists', () {

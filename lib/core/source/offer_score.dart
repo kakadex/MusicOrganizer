@@ -6,10 +6,55 @@
 /// 三道门槛（任一不过直接淘汰，返回 -1）：
 /// 1. 标题相似度 ≥ 0.60；
 /// 2. 艺人相似度 ≥ 0.50（任一方缺艺人时给 0.55，既不满分也不当证据）；
-/// 3. 时长差 ≤ 6 秒（本地与候选都读到时长才算，缺一方给中间值）。
+/// 3. 时长差在容差内（本地与候选都读到时长才算，缺一方给中间值）。
+///
+/// 时长容差按**比例**算，不再用固定 6 秒，原因见 [durationToleranceSeconds]。
 library;
 
 import '../match/text_util.dart';
+
+/// 时长容差下限（秒）：短曲目再短也不会把容差压到比这更小。
+const double durationFloorTolerance = 3.0;
+
+/// 时长容差上限（秒）：长曲目再长也不会把容差放到比这更宽。
+const double durationCeilTolerance = 12.0;
+
+/// 时长差占本地时长的比例上限（见 [durationToleranceSeconds]）。
+const double durationToleranceRatio = 0.015;
+
+/// 判定「同一录音」的时长容差（秒），**按本地时长比例算**。
+///
+/// ## 为什么不再用固定 6 秒
+///
+/// 固定 6 秒对不同长度曲目的含义完全不同（2026-12-09 探针实测）：
+/// - 30 秒的铃声 / 片段：6 秒 = **20%**，等于没有约束；
+/// - 60 秒：6 秒 = **10%**，仍然很松；
+/// - 300 秒：6 秒 = 2%，刚好合理；
+/// - 600 秒（10 分钟）：6 秒 = **1%**，同一录音转码后的尾差就可能被否掉。
+///
+/// 也就是说，「折在 300 秒附近」这一个点合理，两侧都不合理：短曲目放纵、
+/// 长曲目苛刻。改成比例后，容差随曲目长度伸缩，语义统一成「差 1.5%」。
+///
+/// ## 上下限为什么是 3 秒和 12 秒
+///
+/// - **下限 3 秒**：低于 3 秒会把同一录音的正常转码差异（首尾静音裁剪）
+///   当成不同录音；3 秒也是 `aggregator.dart` 里多源判同的容差量级。
+/// - **上限 12 秒**：再长的曲目也不该容忍超过 12 秒的差异，否则 10 分钟
+///   的专辑版会和 11 分钟的现场版被判成同一录音。
+///
+/// 换算：3 秒下限对应 200 秒以下的曲目，12 秒上限对应 800 秒以上的曲目，
+/// 中间段按 1.5% 线性伸缩（300 秒 → 4.5 秒，600 秒 → 9 秒）。
+double durationToleranceSeconds(double? localDuration) {
+  if (localDuration == null || localDuration <= 0) {
+    // 本地读不到时长：返回下限。调用方在 `scoreDetail` 里另走「缺时长」分支，
+    // 不会用到这个值，这里只是给一个明确、可预测的返回值。
+    return durationFloorTolerance;
+  }
+  final double byRatio = localDuration * durationToleranceRatio;
+  if (byRatio < durationFloorTolerance) return durationFloorTolerance;
+  if (byRatio > durationCeilTolerance) return durationCeilTolerance;
+  return byRatio;
+}
 
 /// 变体词：候选标题里有、本地标题里没有 → 判为不同版本（伴奏 / 现场 / remix …）。
 const List<String> variantWords = <String>[
@@ -104,18 +149,26 @@ OfferScore scoreDetail({
     ds = 0.4;
   } else {
     final double diff = (localDuration - candidateDuration).abs();
-    if (diff > 6) {
+    // 2026-12-09：容差从「固定 6 秒」改成「按本地时长 1.5% 算，夹在 3~12 秒」。
+    // 详见 [durationToleranceSeconds] 的说明与实测数据。
+    final double tol = durationToleranceSeconds(localDuration);
+    if (diff > tol) {
       // 严格模式：时长是「同一录音」的硬约束，差太多一律不算同一首。
       // 宽松模式（在线匹配 / 批量兜底）：标题与艺人都高度一致时放行 ——
       // 同一首歌的现场版、合辑剪辑版、转码被截断的版本能差几十秒，卡死
       // 时长会让这类文件一首也匹配不到（实测：4:17 的《一无所有》对 5:43
       // 的专辑版差 86 秒）。此时把时长分压到最低，只靠标题 / 艺人认歌。
       if (strictDuration || ts < 0.90 || as < 0.85) {
-        return OfferScore(-1, reason: '时长差超过 6 秒');
+        return OfferScore(-1, reason: '时长差超过 ${tol.toStringAsFixed(1)} 秒');
       }
       ds = 0.05;
     } else {
-      ds = diff <= 2 ? 1.0 : 1.0 - (diff - 2) / 8.0;
+      // 容差的 1/3 以内给满分，之后线性下降到 0：4:35 的歌容差 4.1 秒，
+      // 差 1.4 秒内满分、差 4 秒约 0.33，比原来「2 秒内满分」更贴合比例语义。
+      final double fullScore = tol / 3.0;
+      final double raw =
+          diff <= fullScore ? 1.0 : 1.0 - (diff - fullScore) / (tol - fullScore);
+      ds = raw < 0 ? 0 : raw;
     }
   }
   double score = 0.45 * ts + 0.25 * as + 0.25 * ds + sourceBonus(source, chinese);

@@ -82,24 +82,32 @@ void main() {
     expect(groups.single.files[1].duration, 260);
   });
 
-  test('只靠包含度命中：读不到时长列疑似，时长差异明显则不成组', () {
+  test('靠包含度命中的加长版：收紧后不再并组', () {
+    // 2026-12-09：包含分从 `0.80 + 0.20×比值` 收紧为 `0.30 + 0.65×比值`。
+    //
+    // 这一对是「示例歌名」(5 字) 与「示例歌名加长版」(8 字)，长度比 0.625：
+    //   · 旧公式：0.80 + 0.20×0.625 = 0.925 ≥ 0.90 → 并组，靠时长复核兜底
+    //   · 新公式：0.30 + 0.65×0.625 = 0.706 < 0.90 → 不并组
+    //
+    // 新行为更保守也更正确：「加长版」按定义就不是原始文件的副本，
+    // 不该先当成重复候选再靠时长去否掉。真正的重复（同名 / 只差复制尾巴）
+    // 走的是 `keys[i] == otherKey` 或 `t1 == t2` 这两条强证据分支，
+    // 与包含分无关，不受影响（见同文件「同名同大小是确证副本」那条）。
     final List<VFile> pair = <VFile>[
       song('r/示例歌名.mp3'),
       song('r/示例歌名加长版.mp3'),
     ];
-    final List<DuplicateGroup> unsure = Duplicates.find(pair);
-    expect(unsure.length, 1);
-    expect(unsure.single.suspect, isTrue);
-    expect(unsure.single.score, lessThan(DuplicateGroup.highConfidence));
+    final List<DuplicateGroup> groups = Duplicates.find(pair);
+    expect(groups, isEmpty);
 
-    final List<DuplicateGroup> rejected = Duplicates.find(
-      pair,
-      durationOf: durations(<String, double>{
-        'r/示例歌名.mp3': 200,
-        'r/示例歌名加长版.mp3': 400,
-      }),
-    );
-    expect(rejected, isEmpty);
+    // 反过来验证：真正的重复（同名同大小）仍然要被认出来，
+    // 否则说明这次收紧伤到了主路径。
+    final List<DuplicateGroup> same = Duplicates.find(<VFile>[
+      song('r/a/示例歌名.mp3', size: 1024),
+      song('r/b/示例歌名.mp3', size: 1024),
+    ]);
+    expect(same.length, 1);
+    expect(same.single.score, 1.0);
   });
 
   test('建议保留优先无复制痕迹的名字', () {

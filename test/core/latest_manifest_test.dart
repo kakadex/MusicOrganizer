@@ -1,0 +1,110 @@
+/// 仓库里的 `dist/latest.txt` 必须与当前版本一致 —— 防止「发版漏更清单」复发。
+///
+/// ## 为什么需要这条测试（2026-12-09 事故）
+///
+/// v0.3.28 发布后，`dist/latest.txt` **没有跟着更新**，仍是 0.3.27 的内容。
+/// App 的「检查更新」读的就是这个文件（`endpoints.dart:110` 指向
+/// `gitee.com/.../raw/main/dist/latest.txt`），于是用户装的是 0.3.28，
+/// 点检查更新却显示「已是最新版本 0.3.27」，永远收不到升级提示。
+///
+/// 发版脚本 `publish_0_3_28.py` 的 `ASSETS` 里也没有 `latest.txt` —— 它是
+/// **仓库文件**（走 raw/main 分支读取），不是 Release 附件，所以「附件传全了」
+/// 并不能保证清单是对的。两个检查点都没覆盖到，才漏了两周。
+///
+/// 这条测试直接读仓库里的真实文件，与 `VERSION` 比对，漏更必红。
+library;
+
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:musicorganizer/core/update/app_update.dart';
+
+const String _manifestUrl =
+    'https://gitee.com/kakadex/MusicOrganizer/raw/main/dist/latest.txt';
+
+void main() {
+  group('dist/latest.txt 与当前版本一致', () {
+    late String manifestText;
+    late String versionFile;
+
+    setUpAll(() {
+      // 测试的工作目录是仓库根，直接读真实文件（不是构造的样例）。
+      final File manifest = File('dist/latest.txt');
+      expect(manifest.existsSync(), isTrue,
+          reason: 'dist/latest.txt 不存在：App 的「检查更新」会读不到任何版本');
+      manifestText = manifest.readAsStringSync();
+
+      final File ver = File('VERSION');
+      expect(ver.existsSync(), isTrue, reason: '仓库根缺少 VERSION 文件');
+      versionFile = ver.readAsStringSync().trim();
+    });
+
+    test('清单能正常解析', () {
+      final Release? r = AppUpdate.parseManifest(manifestText, _manifestUrl);
+      expect(r, isNotNull, reason: '清单解析失败，App 会当作「没有更新信息」');
+      expect(r!.version.isNotEmpty, isTrue);
+    });
+
+    test('清单 version 必须等于仓库 VERSION（漏更必红）', () {
+      final Release? r = AppUpdate.parseManifest(manifestText, _manifestUrl);
+      expect(r, isNotNull);
+      expect(
+        r!.version,
+        versionFile,
+        reason: 'dist/latest.txt 的 version=${r.version}，而 VERSION=$versionFile。'
+            '发版时忘了更新清单 —— 用户会一直收不到新版本提示（2026-12-09 事故）。',
+      );
+    });
+
+    test('清单 tag 必须指向对应版本', () {
+      final Release? r = AppUpdate.parseManifest(manifestText, _manifestUrl);
+      expect(r, isNotNull);
+      expect(r!.tag, 'v${r.version}');
+    });
+
+    test('apk 与 zip 必须是绝对直链（不能是相对路径）', () {
+      final Release? r = AppUpdate.parseManifest(manifestText, _manifestUrl);
+      expect(r, isNotNull);
+      // 写相对路径会让下载域名跟着「清单端点」走，一旦清单换镜像就会被
+      // 下载白名单拒掉（见 app_update.dart:148 的说明与 2026-11-29 实测）。
+      expect(r!.apkUrl.startsWith('https://'), isTrue,
+          reason: 'apk 必须是 https 绝对地址，当前是：${r.apkUrl}');
+      expect(r.zipUrl.startsWith('https://'), isTrue,
+          reason: 'zip 必须是 https 绝对地址，当前是：${r.zipUrl}');
+      // 直链里必须带上自己的版本号，避免指到旧包
+      expect(r.apkUrl.contains(r.version), isTrue,
+          reason: 'apk 直链里没有版本号 ${r.version}：${r.apkUrl}');
+      expect(r.zipUrl.contains(r.version), isTrue,
+          reason: 'zip 直链里没有版本号 ${r.version}：${r.zipUrl}');
+    });
+
+    test('size 与 sha256 必须齐全（否则 App 会弹「未校验」提示）', () {
+      final Release? r = AppUpdate.parseManifest(manifestText, _manifestUrl);
+      expect(r, isNotNull);
+      expect(r!.apkSize > 0, isTrue, reason: 'size 缺失或为 0');
+      expect(r.sha256.length, 64, reason: 'sha256 应为 64 位十六进制');
+      expect(r.zipSize > 0, isTrue, reason: 'zip_size 缺失或为 0');
+      expect(r.zipSha256.length, 64, reason: 'zip_sha256 应为 64 位十六进制');
+    });
+
+    test('清单里声明的字节数与 dist 里的实际文件一致', () {
+      final Release? r = AppUpdate.parseManifest(manifestText, _manifestUrl);
+      expect(r, isNotNull);
+
+      // 安装包体积必须与真实文件一致：写错会让「下载完成后校验」直接判失败。
+      // 历史事故：v0.3.24 曾把 zip_size 手填错 887 字节（见交接文档）。
+      final File apk = File('dist/${r!.apkName}');
+      if (apk.existsSync()) {
+        expect(apk.lengthSync(), r.apkSize,
+            reason: '清单 size=${r.apkSize}，而 ${r.apkName} 实际 '
+                '${apk.lengthSync()} 字节');
+      }
+      final File zip = File('dist/${r.zipName}');
+      if (zip.existsSync()) {
+        expect(zip.lengthSync(), r.zipSize,
+            reason: '清单 zip_size=${r.zipSize}，而 ${r.zipName} 实际 '
+                '${zip.lengthSync()} 字节');
+      }
+    });
+  });
+}
