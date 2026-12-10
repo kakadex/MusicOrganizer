@@ -3007,13 +3007,95 @@ class _CoverRowState extends State<_CoverRow> {
       onSecondaryTapUp: widget.onSecondaryTapUp,
       onDoubleTap: widget.onDoubleTap,
       compact: widget.compact,
-      trailing: e.metaLoaded
-          ? Text(e.hasLyrics ? '词' : '',
-              style: TextStyle(
-                  fontSize: widget.compact ? 10 : MoKit.fsCaption,
-                  color: MoKit.sub(context)))
-          : null,
+      // 手机端右侧信息：文件大小 / 时长 / 音频参数。
+      //
+      // 2026-12-10 用户要求「要在目录页面右侧显示：文件大小、时长、参数」。
+      //
+      // 为什么手机端原来什么都没有：表格模式下信息全在「列」里（`cells`），
+      // 而 `_tableMode = Repo.isDesktop` —— 手机端不走表格，`cells` 恒为
+      // null，只剩一个「词」字。所以新加的码率/采样率两列在安卓上**永远
+      // 看不到**，这也解释了用户反馈「安卓读取到的音频参数也看不到」。
+      //
+      // 这里给手机端一个两行信息块：
+      //   第一行：大小 + 时长（这两个不依赖 FFprobe，扫描/播放就有）
+      //   第二行：音频参数（码率 · 采样率 · 声道），没读到时整行不显示
+      // 表格模式下 `trailing` 会被 SongRow 丢弃（见 ui_kit.dart:800），
+      // 所以不会与列区冲突。
+      trailing: _phoneTrailing(context, e),
     );
+  }
+
+  /// 手机端行右侧的信息块（大小 / 时长 / 音频参数）。
+  ///
+  /// 只在非表格模式用；表格模式由列区负责，SongRow 会忽略它。
+  Widget? _phoneTrailing(BuildContext context, Entry e) {
+    if (!e.metaLoaded) return null;
+    final Color dim = MoKit.sub(context);
+    final List<String> line1 = <String>[
+      if (e.size > 0) _fmtSize(e.size),
+      if (e.durationMs > 0) _fmtDuration(e.durationMs),
+    ];
+    // 参数行：只在真的读到参数时才显示（避免一屏「—」）
+    final String params = _fmtAudioParams(e);
+    if (line1.isEmpty && params.isEmpty && !e.hasLyrics) return null;
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: <Widget>[
+        if (line1.isNotEmpty)
+          Text(
+            line1.join(' · '),
+            style: TextStyle(
+                fontSize: widget.compact ? 10 : MoKit.fsCaption,
+                color: dim),
+          ),
+        if (params.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              params,
+              style: TextStyle(
+                  fontSize: widget.compact ? 9 : MoKit.fsCaption - 1,
+                  color: dim),
+            ),
+          ),
+        if (e.hasLyrics)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text('词',
+                style: TextStyle(
+                    fontSize: widget.compact ? 10 : MoKit.fsCaption,
+                    color: dim)),
+          ),
+      ],
+    );
+  }
+
+  /// 音频参数的单行摘要：`192kbps · 44.1k · 立体声`。
+  ///
+  /// 空的部分自动省略；全空返回空串（调用方据此不渲染这一行）。
+  /// 编码名不放进手机端（位置太窄），桌面端表格的「格式」列有显示。
+  static String _fmtAudioParams(Entry e) {
+    final List<String> parts = <String>[
+      if (e.bitrateKbps > 0) '${e.bitrateKbps}kbps',
+      if (e.sampleRate > 0) _fmtSampleRate(e.sampleRate).replaceAll(' ', ''),
+      if (e.channels > 0)
+        e.channels == 1
+            ? '单声道'
+            : (e.channels == 2 ? '立体声' : '${e.channels}声道'),
+    ];
+    return parts.join(' · ');
+  }
+
+  /// 毫秒 → `4:35` 或 `1:02:03`。
+  static String _fmtDuration(int ms) {
+    if (ms <= 0) return '';
+    final int totalSec = ms ~/ 1000;
+    final int h = totalSec ~/ 3600;
+    final int m = (totalSec % 3600) ~/ 60;
+    final int s = totalSec % 60;
+    String two(int v) => v.toString().padLeft(2, '0');
+    return h > 0 ? '$h:${two(m)}:${two(s)}' : '$m:${two(s)}';
   }
 
   /// 组装表格一行的单元格。

@@ -121,8 +121,24 @@ abstract final class AudioMetaService {
           String path = f.docId;
           if (needCopy) {
             tmp ??= await Directory.systemTemp.createTemp('mo_meta_');
-            final File local = File('${tmp.path}/p_$i.bin');
+            // 2026-12-10 修「安卓读不到参数」：副本必须保留**原扩展名**。
+            //
+            // 原来是 `p_$i.bin`。FFprobe 对多数容器靠内容嗅探能认，但
+            // APE / WMA 这类依赖扩展名分流的格式会直接判「格式不可识别」，
+            // 表现为整批 failed、用户看到一片「—」。
+            final String ext = f.ext();
+            final File local = File('${tmp.path}/p_$i$ext');
             await store.copyToLocal(f, local);
+            // 副本必须是非空文件，否则 FFprobe 必然失败。
+            // 安卓 SAF 的 copyDocToCache 在权限失效 / 文件被移走时会静默产出
+            // 0 字节，不检查就只能看到「读不到」而没有原因。
+            final int copyLen = await local.length();
+            if (copyLen <= 0) {
+              Log.warn('[AudioMetaService] 第 ${i + 1} 首副本为空（${ext.isEmpty ? "无扩展名" : ext}），跳过');
+              result.failed++;
+              onProgress?.call(i + 1, todo.length);
+              continue;
+            }
             path = local.path;
           }
 
@@ -144,7 +160,7 @@ abstract final class AudioMetaService {
           // 副本用完立刻删：安卓上整文件副本可能有几十 MB，攒着会撑爆临时目录
           if (needCopy && tmp != null) {
             try {
-              final File local = File('${tmp.path}/p_$i.bin');
+              final File local = File('${tmp.path}/p_$i${f.ext()}');
               if (await local.exists()) await local.delete();
             } catch (_) {}
           }

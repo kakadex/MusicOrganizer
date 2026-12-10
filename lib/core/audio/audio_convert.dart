@@ -290,7 +290,9 @@ abstract final class AudioConvert {
         String srcPath = f.docId;
         try {
           if (needCopy) {
-            final File local = File('${tmp.path}/src_$i.bin');
+            // 2026-12-10：副本保留原扩展名（与 AudioMetaService 同口径）。
+            // FFmpeg 多数格式靠嗅探能认，但依赖扩展名分流的容器会失败。
+            final File local = File('${tmp.path}/src_$i${f.ext()}');
             await store.copyToLocal(f, local);
             srcPath = local.path;
           }

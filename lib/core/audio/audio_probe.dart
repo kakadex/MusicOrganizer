@@ -17,6 +17,7 @@ library;
 
 import 'dart:io';
 
+import 'package:ffmpeg_kit_flutter_new_audio/ffmpeg_kit_config.dart';
 import 'package:ffmpeg_kit_flutter_new_audio/ffprobe_kit.dart';
 import 'package:ffmpeg_kit_flutter_new_audio/stream_information.dart';
 
@@ -36,7 +37,12 @@ abstract final class AudioProbe {
     try {
       final session = await FFprobeKit.getMediaInformation(path);
       final info = session.getMediaInformation();
-      if (info == null) return null;
+      if (info == null) {
+        // 读不到要留可诊断痕迹：安卓上「读不到参数」常见原因是文件副本
+        // 没拿到、或 FFprobe 解不了这个容器。只记状态，不记路径。
+        Log.warn('[AudioProbe] 读不到媒体信息（文件不可读或格式不支持）');
+        return null;
+      }
       return parseInfo(
         durationText: info.getDuration(),
         bitrateText: info.getBitrate(),
@@ -45,6 +51,21 @@ abstract final class AudioProbe {
     } catch (e) {
       Log.warn('[AudioProbe] 读取失败：${e.runtimeType}');
       return null;
+    } finally {
+      // 2026-12-10 修闪退（用户实测「读取音频参数中途闪退，约 1 秒一首」）。
+      //
+      // 根因：`FFprobeKit.getMediaInformation()` 每次都在**原生侧**创建一个
+      // session 对象（含完整命令行、输出缓冲、日志）。不清理它是纯内存增长，
+      // 不随 Dart GC 回收 —— 安卓上批量读几十首后 OOM 崩溃。
+      //
+      // 用官方的 clearSessions（`ffmpeg_kit_config.dart:539`）清理已结束的
+      // session；正在执行的会被跳过，所以串行调用安全。
+      // 清理失败不该改变返回值，故吞掉。
+      try {
+        await FFmpegKitConfig.clearSessions();
+      } catch (_) {
+        // 忽略清理异常
+      }
     }
   }
 
