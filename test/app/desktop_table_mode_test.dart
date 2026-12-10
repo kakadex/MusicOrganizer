@@ -105,6 +105,64 @@ void main() {
     expect(find.text('修改时间'), findsOneWidget, reason: '表头应有「修改时间」列');
   });
 
+  // ───────────────────────────────────────────────────────────────────
+  // 2026-12-10 用户反馈「桌面端没有时长显示」。
+  //
+  // 根因：`_tableColumns` 原来八列里**没有时长列**，`_tableCells` 也没有
+  // 对应的 key，所以时长永远没地方显示——不是没读到，是根本没显示位。
+  //
+  // 这两条用例一起钉住「列头出现」+「值真的渲染出来」，
+  // 只钉列头会漏掉「列在但值为空」这种假绿。
+  // ───────────────────────────────────────────────────────────────────
+  testWidgets('表格模式：表头有时长列', (WidgetTester tester) async {
+    seed(Repo.instance);
+    await pumpTable(tester);
+
+    expect(find.text('时长'), findsOneWidget,
+        reason: '桌面表格必须有「时长」列（用户 2026-12-10 要求）');
+  });
+
+  testWidgets('表格模式：时长列显示 mm:ss，没读到的显示「—」',
+      (WidgetTester tester) async {
+    final Repo repo = Repo.instance;
+    seed(repo);
+    // 给第一首补上时长（275072ms = 4:35），其余两首保持 0（未读）
+    final VFile a = repo.files.firstWhere((VFile f) => f.docId == 'r/a.mp3');
+    a.cacheAudioMeta(durationMs: 275072);
+    // 索引里的 Entry 也要同步（真实链路由 _rebuildIndex / loadMeta 负责）
+    repo.index.find('r/a.mp3')?.applyAudioMeta(durationMs: 275072);
+
+    await pumpTable(tester);
+
+    expect(find.text('4:35'), findsWidgets,
+        reason: '275072ms 应格式化成 4:35');
+    expect(find.text('275072'), findsNothing, reason: '不应显示裸毫秒数');
+    // 没读到时长的行显示「—」而不是 0:00
+    expect(find.text('—'), findsWidgets,
+        reason: '未读到时长应显示「—」，不能显示 0:00');
+  });
+
+  testWidgets('表格模式：点「时长」列头能排序且把值落盘',
+      (WidgetTester tester) async {
+    final Repo repo = Repo.instance;
+    seed(repo);
+    final VFile a = repo.files.firstWhere((VFile f) => f.docId == 'r/a.mp3');
+    a.cacheAudioMeta(durationMs: 100000);
+    final VFile b = repo.files.firstWhere((VFile f) => f.docId == 'r/b.flac');
+    b.cacheAudioMeta(durationMs: 300000);
+    repo.index.find('r/a.mp3')?.applyAudioMeta(durationMs: 100000);
+    repo.index.find('r/b.flac')?.applyAudioMeta(durationMs: 300000);
+
+    await pumpTable(tester);
+    await tester.tap(find.text('时长'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull, reason: '点时长列头不应崩');
+    // 排序键 10 = 时长（`_sorts` 第 11 项，0 基下标 10）
+    expect(repo.settings.get<int>('sort_key'), 10,
+        reason: '排序键应落盘为 10（时长）');
+  });
+
   testWidgets('表格模式：点表头「格式」能排序且不崩', (WidgetTester tester) async {
     seed(Repo.instance);
     await pumpTable(tester);

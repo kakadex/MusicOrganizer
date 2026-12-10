@@ -214,6 +214,79 @@ class CoverPackStore {
     }
   }
 
+  /// 只保留「属于这些曲库根目录」的条目，其余全部丢掉。
+  ///
+  /// ## 为什么需要（2026-12-10 实测的问题）
+  ///
+  /// 这个打包文件**从来不会自动瘦身**：`put` 只增不减，`remove` 只在「换封面」
+  /// 时按单个 docId 调用。于是换过曲库之后，旧曲库的缩略图永久留在包里。
+  ///
+  /// 实测：包内 597 条全是**旧曲库** `<旧曲库根>/...` 下的路径，而当前曲库
+  /// 是另一个根下的 87 首——**命中率 0%**（按文件名比也是 0/87）。
+  /// 后果有两个，都很直观：
+  /// 1. **启动慢**：每次启动都要把 25.9 MB 的包整个读进内存建索引，
+  ///    而这 25.9 MB 里一条都用不上；
+  /// 2. **每次启动都把封面重读一遍**：一条都不命中 → 87 首全部走
+  ///    `no-cover-after-full`（每首读 512KB 头）→ 白费 IO。
+  ///
+  /// ## 为什么按「根目录前缀」而不是「本次扫到的文件列表」
+  ///
+  /// 最初写成收一个 `Set<String> liveDocIds`（本次扫到的文件），读码时发现
+  /// 两个会**误删有效缓存**的场景：
+  ///
+  /// 1. **多目录**：用户登记了 A / B 两个曲库，这次 B 暂时读不到（移动硬盘
+  ///    没插、SAF 授权抖动），扫描结果里只有 A 的文件 → 按文件集合剪枝会把
+  ///    **B 下全部封面缓存删光**，下次插上硬盘等于从头补一遍；
+  /// 2. **扫描未完成**：`files` 还是上一次的残缺状态时调用，同样会误删。
+  ///
+  /// 按根目录前缀判断就没这个问题：只要 B 还登记在 [rootDocIds] 里，
+  /// B 下面所有条目都保留。代价是「用户在 B 里删掉的歌」其缩略图会留着，
+  /// 但那是旧行为（本来就不删），不影响正确性。
+  ///
+  /// 比较前做与 `Repo._normPath` 相同的归一（`\`→`/` + 小写）：
+  /// 桌面端根目录记的是 `/`、文档 docId 可能是 `\`，Windows 还大小写不敏感。
+  ///
+  /// 返回清掉的条数；为 0 时**不标脏**，避免无谓地重写整个包。
+  int pruneToRoots(List<String> rootDocIds) {
+    if (_blobs.isEmpty || rootDocIds.isEmpty) return 0;
+    final List<String> prefixes = <String>[];
+    for (final String raw in rootDocIds) {
+      final String root = _normRoot(raw);
+      if (root.isEmpty) continue;
+      prefixes.add(root.endsWith('/') ? root : '$root/');
+    }
+    if (prefixes.isEmpty) return 0;
+
+    final List<String> dead = <String>[
+      for (final String id in _blobs.keys)
+        if (!_underAnyRoot(id, prefixes)) id,
+    ];
+    if (dead.isEmpty) return 0;
+    for (final String id in dead) {
+      _blobs.remove(id);
+      _keys.remove(id);
+    }
+    Log.info('[CoverPack] 清理不在曲库里的缩略图 ${dead.length} 条，'
+        '剩余 ${_blobs.length} 条');
+    _markDirty();
+    return dead.length;
+  }
+
+  /// 路径归一：统一分隔符并小写（Windows 路径大小写不敏感）。
+  static String _normRoot(String p) =>
+      p.replaceAll('\\', '/').toLowerCase();
+
+  /// [docId] 是否落在任一 [`root/` 前缀] 之下。
+  ///
+  /// 用「前缀必须带上分隔符」的写法，避免 `<根>/MP3` 误匹配 `<根>/MP3X2026`。
+  static bool _underAnyRoot(String docId, List<String> prefixes) {
+    final String id = _normRoot(docId);
+    for (final String p in prefixes) {
+      if (id.startsWith(p)) return true;
+    }
+    return false;
+  }
+
   /// 清空全部（设置里的「清理缓存」）。
   Future<void> clear() async {
     _blobs.clear();

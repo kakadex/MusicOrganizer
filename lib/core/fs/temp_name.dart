@@ -19,14 +19,37 @@ String uniqueTempName(String prefix, [String ext = '']) {
 }
 
 /// 本 app 自己会留下的临时文件名前缀（清理时只认这些，绝不碰别人的文件）。
-const List<String> moTempPrefixes = <String>['mo_tx_', 'mo_lrc_', 'mo_raw_'];
+///
+/// `mo_meta_` 是 2026-12-09 起「读取音频参数」在安卓上复制整文件用的临时
+/// 目录前缀（`audio_meta_service.dart` 的 `createTemp('mo_meta_')`）。
+const List<String> moTempPrefixes = <String>[
+  'mo_tx_',
+  'mo_lrc_',
+  'mo_raw_',
+  'mo_meta_',
+];
 
-/// 清掉 [dir] 里本 app 留下的过期临时文件，返回删掉的个数。
+/// 清掉 [dir] 里本 app 留下的过期临时文件 / 目录，返回删掉的个数。
 ///
 /// 清理责任：事务在 finally 里删自己的临时文件，但**进程被杀 / 断电**时没人
 /// 收尾，缓存目录会一天天涨。所以启动时扫一遍：只认 [moTempPrefixes] 前缀、
 /// 只删超过 [olderThan]（默认 6 小时）的，正在跑的任务不会被误删。
 /// 失败一律吞掉——清不掉最多是占点空间，不该影响启动。
+///
+/// ## 2026-12-10 修：原来**只清文件、不清目录**
+///
+/// 旧实现第一行就是 `if (e is! File) continue;`，于是所有**目录**被静默跳过。
+/// 而「读取音频参数」在安卓上创建的是临时**目录**（`mo_meta_XXXXXXXX`），
+/// 正常路径会在 finally 里 `delete(recursive: true)`，但进程被杀 / 崩溃 /
+/// 用户强退时不会执行——实测本机 TEMP 里积了 **4263 个 `mo_` 前缀目录**。
+///
+/// 后果有两层：
+/// 1. 磁盘被占（每个目录里可能还留着几十 MB 的音频副本）；
+/// 2. 启动时这一遍清扫变慢——现在虽然只枚举顶层，但目录越多、
+///    以及后续任何走 `Directory.list()` 的地方都跟着变慢。
+///
+/// 现在文件与目录都清，目录用 `delete(recursive: true)`。
+/// **仍只认白名单前缀**，绝不碰别人的东西。
 int sweepTemp(
   Directory dir, {
   Duration olderThan = const Duration(hours: 6),
@@ -38,7 +61,7 @@ int sweepTemp(
   try {
     if (!dir.existsSync()) return 0;
     for (final FileSystemEntity e in dir.listSync()) {
-      if (e is! File) continue;
+      // 文件与目录都要处理（见上面的注释：旧版在这里跳过了所有目录）
       final String name = e.path.contains('/')
           ? e.path.substring(e.path.lastIndexOf('/') + 1)
           : (e.path.contains('\\')
@@ -48,7 +71,14 @@ int sweepTemp(
       try {
         final DateTime modified = e.statSync().modified;
         if (n.difference(modified) < olderThan) continue;
-        e.deleteSync();
+        // 目录必须递归删：`mo_meta_` 目录里通常还留着音频副本，
+        // 非空目录调 `deleteSync()` 会抛 FileSystemException，被下面的
+        // catch 吞掉 —— 那就等于「扫了一遍但一个都没删掉」。
+        if (e is Directory) {
+          e.deleteSync(recursive: true);
+        } else {
+          e.deleteSync();
+        }
         removed++;
       } catch (_) {}
     }

@@ -730,14 +730,16 @@ void main() {
   });
 
   // ------------------------------------------------------------------
-  // 手机端（安卓）：没有右键菜单，长按必须承担同样的角色。
+  // 手机端（安卓）：长按 = **直接进入多选**（2026-12-10 用户明确要求）。
   //
-  // 背景（2026-12-09 用户反馈）：安卓端「没看到对应的选项」——
-  // 因为这两个新功能只挂在桌面右键菜单里，而手机端长按只会进多选态，
-  // 还要再点底栏「更多」才找得到，路径太深。
+  // 演变史（别再改回去）：
+  //   0.3.28 及以前：长按直接进多选 —— 用户认可
+  //   0.3.30：为了让安卓能看到「读取参数 / 转 MP3」，把长按改成弹单首面板，
+  //           结果长按退不出多选，用户判定「长按逻辑被改坏了」
+  //   本版：长按回到多选；那两个功能改由「多选后点底栏【批量操作】」到达
   // ------------------------------------------------------------------
-  group('手机端长按 = 单首操作面板', () {
-    testWidgets('长按弹面板，含读取音频参数 / 转换为 MP3 / 加入多选',
+  group('手机端长按 = 直接进入多选', () {
+    testWidgets('长按立即进多选，底部出现批量操作条',
         (WidgetTester tester) async {
       // 测试宿主是桌面，用测试钩子切到「手机端」分支
       Repo.isDesktopOverride = false;
@@ -751,19 +753,17 @@ void main() {
       await tester.longPress(find.text('示例歌名'));
       await tester.pumpAndSettle();
 
-      // 关键断言：这两个功能在手机端必须能直接看到
-      expect(find.text('读取音频参数'), findsOneWidget,
-          reason: '手机端长按面板必须能到达「读取音频参数」');
-      expect(find.text('转换为 MP3'), findsOneWidget,
-          reason: '手机端长按面板必须能到达「转换为 MP3」');
-      // 也要能进多选（保留原来的批量入口）
-      expect(find.text('加入多选'), findsOneWidget,
-          reason: '保留进入多选的路径');
-      expect(find.text('播放'), findsOneWidget);
-      expect(find.text('查看详情'), findsOneWidget);
+      // 关键断言：长按后**直接**就是多选态，不再弹面板
+      expect(find.textContaining('已选'), findsOneWidget,
+          reason: '长按必须直接进入多选态（用户 2026-12-10 要求）');
+      expect(find.text('批量操作'), findsOneWidget,
+          reason: '多选态底栏的批量入口');
+      // 不弹单首操作面板
+      expect(find.text('加入多选'), findsNothing,
+          reason: '长按已直接进多选，不该再弹带「加入多选」的面板');
     });
 
-    testWidgets('点「加入多选」才进多选态（不再长按直接进）',
+    testWidgets('长按进多选后，批量操作面板能到达读取音频参数 / 转换为 MP3',
         (WidgetTester tester) async {
       Repo.isDesktopOverride = false;
       addTearDown(() => Repo.isDesktopOverride = null);
@@ -775,18 +775,14 @@ void main() {
 
       await tester.longPress(find.text('示例歌名'));
       await tester.pumpAndSettle();
-
-      // 长按后还没进多选：底部不该出现「已选 N」
-      expect(find.textContaining('已选'), findsNothing,
-          reason: '长按应先弹面板，不是直接进多选');
-
-      await tester.tap(find.text('加入多选'));
+      await tester.tap(find.text('批量操作'));
       await tester.pumpAndSettle();
 
-      // 点了之后才进多选
-      expect(find.textContaining('已选'), findsOneWidget);
-      expect(find.text('批量操作'), findsOneWidget,
-          reason: '多选态底栏的批量入口');
+      // 功能可达性不能因为长按改回多选而丢失
+      expect(find.text('读取音频参数'), findsOneWidget,
+          reason: '批量操作面板必须能到达「读取音频参数」');
+      expect(find.text('转换为 MP3'), findsOneWidget,
+          reason: '批量操作面板必须能到达「转换为 MP3」');
     });
   });
 

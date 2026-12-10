@@ -168,6 +168,18 @@ abstract final class AudioMetaService {
           // 单首失败不影响整批：补参数是增强功能，不该因为它中断
           Log.warn('[AudioMetaService] 第 ${i + 1} 首失败：${e.runtimeType}');
           result.failed++;
+          // 2026-12-10：失败分支也要把这一首的副本删掉。
+          //
+          // 原来只有成功路径删副本，抛异常时副本留在临时目录里；虽然
+          // finally 里有 delete(recursive: true) 兜底，但那是「整批结束」，
+          // 而进程被杀 / OOM 时根本走不到 finally —— 实测 TEMP 里会积下
+          // 几千个 `mo_meta_*` 目录（见 `core/fs/temp_name.dart` 的说明）。
+          if (needCopy && tmp != null) {
+            try {
+              final File local = File('${tmp.path}/p_$i${f.ext()}');
+              if (await local.exists()) await local.delete();
+            } catch (_) {}
+          }
         }
 
         onProgress?.call(i + 1, todo.length);

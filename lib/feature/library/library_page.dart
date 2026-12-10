@@ -87,7 +87,7 @@ class _LibraryPageState extends State<LibraryPage> {
   static const List<String> _filters = <String>['全部', '无标签', '无封面', '无歌词'];
   static const List<String> _sorts = <String>[
     '文件名', '标题', '歌手', '专辑', '大小', '修改时间', '标签完整度', '格式',
-    '码率', '采样率',
+    '码率', '采样率', '时长',
   ];
 
   final TextEditingController _search = TextEditingController();
@@ -385,6 +385,22 @@ class _LibraryPageState extends State<LibraryPage> {
 
       final FileStore? store = Repo.instance.store;
       if (store == null) return;
+      // 2026-12-10 修「换过曲库后封面包命中率 0%、每次启动重读全部封面」：
+      //
+      // 封面包只增不减（见 `CoverPackStore.pruneToRoots` 的说明）。实测本机
+      // 包里 597 条全是旧曲库 `<旧曲库根>/...` 下的，而当前曲库是 87 首
+      // 另一个根下的 —— 命中 0/87，于是每首封面每个启动周期都要重读
+      // 512KB 头，25.9MB 的包也白读进内存。
+      //
+      // 这里在补图前先按**当前登记的曲库根目录**剪一次。
+      // 刻意用根目录前缀而不是「本次扫到的文件」：多目录时某个根暂时读不到
+      // （移动硬盘没插、SAF 抖动）不能把它的封面缓存删光。
+      final List<TreeRef> roots = Repo.instance.roots;
+      if (roots.isNotEmpty) {
+        CoverPackStore.instance.pruneToRoots(
+          <String>[for (final TreeRef r in roots) r.rootDocId],
+        );
+      }
       // 只补「打包里没有的」；有的话直接跳过（增量）
       final List<VFile> missing = <VFile>[
         for (final VFile f in files)
@@ -621,6 +637,9 @@ class _LibraryPageState extends State<LibraryPage> {
           r = _sortByValue(a.bitrateKbps, b.bitrateKbps);
         case 9:
           r = _sortByValue(a.sampleRate, b.sampleRate);
+        case 10:
+          // 按时长排序：口径与码率 / 采样率一致，没读到的（0）无论升降序都排最后
+          r = _sortByValue(a.durationMs, b.durationMs);
         default:
           r = a.name.toLowerCase().compareTo(b.name.toLowerCase());
       }
@@ -861,6 +880,19 @@ class _LibraryPageState extends State<LibraryPage> {
           codec: f.cachedCodec,
         );
       }
+      // 2026-12-10 修「重启后读取的音频数据丢失」：
+      //
+      // 上面两次写入**都只在内存里**（VFile 缓存字段 + Entry 显示字段），
+      // 而 `saveLibraryCache()` 全仓只有两个调用点——扫描结束
+      // （repo.dart:830）与读标签途中每 300 首/2 秒（repo.dart:1048）。
+      // 「读取音频参数」这条路径一个都没有，所以参数一退出进程就没了：
+      // 下次启动 `_rebuildIndex` 从缓存里恢复出来的 sampleRate 全是 0，
+      // 列表又变回一片「—」。
+      //
+      // 必须 await：不 await 的话用户读完参数立刻关窗口，写盘还没落
+      // 就开始注销，等于白读。
+      await repo.saveLibraryCache();
+      if (!mounted) return;
       _applyFilter();
     } finally {
       TaskCenter.finish();
@@ -928,87 +960,6 @@ class _LibraryPageState extends State<LibraryPage> {
       TaskCenter.finish();
       if (mounted) setState(() => _busy = false);
     }
-  }
-
-  /// 手机端长按单行的操作面板。
-  ///
-  /// 桌面端有右键菜单，手机端没有右键，所以长按要承担同样的角色。
-  /// 顺序按使用频率排：先「播放 / 详情」这类查看动作，再是编辑类，
-  /// 最后是「加入多选」——想批量的用户会来这里。
-  void _showRowActionSheet(Entry e) {
-    final VFile? f = e.file;
-    showMoSheet<void>(
-      context,
-      title: e.displayTitle().isEmpty ? '这一首' : e.displayTitle(),
-      children: <Widget>[
-        MoTile(
-          title: '播放',
-          icon: Icons.play_arrow,
-          onTap: () {
-            Navigator.of(context).pop();
-            _playEntry(e);
-          },
-        ),
-        MoTile(
-          title: '查看详情',
-          icon: Icons.info_outline,
-          onTap: () {
-            Navigator.of(context).pop();
-            _showDetail(e);
-          },
-        ),
-        MoTile(
-          title: '编辑标签',
-          icon: Icons.edit_outlined,
-          onTap: () async {
-            Navigator.of(context).pop();
-            if (f == null) return;
-            final bool? changed = await EditorPage.show(context, f);
-            if (changed == true && mounted) _applyFilter();
-          },
-        ),
-        MoTile(
-          title: '读取音频参数',
-          subtitle: '读出码率 / 采样率 / 声道，显示到列表对应列',
-          icon: Icons.graphic_eq,
-          onTap: () {
-            Navigator.of(context).pop();
-            if (f != null) _fillAudioMeta(<VFile>[f]);
-          },
-        ),
-        MoTile(
-          title: '转换为 MP3',
-          subtitle: '输出到原目录，不覆盖原文件',
-          icon: Icons.swap_horiz,
-          onTap: () {
-            Navigator.of(context).pop();
-            if (f != null) _convertToMp3(<VFile>[f]);
-          },
-        ),
-        MoTile(
-          title: '加入多选',
-          subtitle: '进入批量模式，可对多首一起操作',
-          icon: Icons.check_circle_outline,
-          onTap: () {
-            Navigator.of(context).pop();
-            setState(() {
-              _selectMode = true;
-              _selected.add(e.docId);
-            });
-          },
-        ),
-        MoTile(
-          title: '删除文件',
-          subtitle: '从磁盘删除（不可恢复，会再次确认）',
-          icon: Icons.delete_outline,
-          danger: true,
-          onTap: () {
-            Navigator.of(context).pop();
-            if (f != null) _deleteSelected(<VFile>[f]);
-          },
-        ),
-      ],
-    );
   }
 
   /// 真正的匹配执行体：只认传进来的文件列表，不再自己决定处理谁。
@@ -1827,17 +1778,33 @@ class _LibraryPageState extends State<LibraryPage> {
 
   /// 表格列定义。`key` 与 `_sort` 的序号一一对应（见 [_sorts]）。
   ///
-  /// flex 之和 = 100，按窗口宽度等比分配；标题列最宽，其余按内容长度给。
+  /// `flex` 之和 = 100，按窗口宽度等比分配；标题列最宽，其余按内容长度给。
   /// 用户拖拽过某列后，那列改用它保存的像素宽度（见 [_colWidths]）。
+  ///
+  /// ⚠ **加列时必须同时压 minWidth**：`MoTableLayout.resolve` 第 4 步是
+  /// 「先抬到 minWidth，再从最宽的列扣」，扣到所有列都到下限就**接受溢出**。
+  /// 所以 minWidth 之和是硬底线——超了窗口就横向溢出。
+  ///
+  /// 2026-12-10 实测：加入「时长」列后九列 minWidth 之和 = 698，而测试/窄窗口
+  /// 的表头可用宽是 685，`RenderFlex overflowed by 13 pixels`（数字精确对上）。
+  /// 故本版把各列下限整体收紧到 **658**（留 27px 余量），
+  /// 新增 `test/app/mo_table_header_minwidth_test.dart` 钉住这条不变量。
   static const List<MoTableColumn> _tableColumns = <MoTableColumn>[
-    MoTableColumn(key: 1, label: '标题', flex: 30, minWidth: 140),
-    MoTableColumn(key: 2, label: '歌手', flex: 18, minWidth: 80),
-    MoTableColumn(key: 3, label: '专辑', flex: 20, minWidth: 90),
-    MoTableColumn(key: 7, label: '格式', flex: 8, minWidth: 48, align: TextAlign.center),
-    MoTableColumn(key: 8, label: '码率', flex: 9, minWidth: 62, align: TextAlign.right),
-    MoTableColumn(key: 9, label: '采样率', flex: 9, minWidth: 64, align: TextAlign.right),
-    MoTableColumn(key: 4, label: '大小', flex: 10, minWidth: 62, align: TextAlign.right),
-    MoTableColumn(key: 5, label: '修改时间', flex: 14, minWidth: 96, align: TextAlign.right),
+    MoTableColumn(key: 1, label: '标题', flex: 24, minWidth: 130),
+    MoTableColumn(key: 2, label: '歌手', flex: 14, minWidth: 72),
+    MoTableColumn(key: 3, label: '专辑', flex: 15, minWidth: 80),
+    MoTableColumn(key: 7, label: '格式', flex: 7, minWidth: 46, align: TextAlign.center),
+    // 2026-12-10 用户要求：桌面端要能看时长。原来八列里根本没有这一列，
+    // 表格单元格 `_tableCells` 也没有对应的 key，所以桌面永远看不到时长
+    // ——这正是「桌面端没有时长显示」的根因（不是没读到，是压根没显示位）。
+    //
+    // key 取 10（4/5/7/8/9 已被大小/修改时间/格式/码率/采样率占用），
+    // `_sorts` 必须同步加一项，否则点了列头排序会落到 default 分支。
+    MoTableColumn(key: 10, label: '时长', flex: 7, minWidth: 52, align: TextAlign.right),
+    MoTableColumn(key: 8, label: '码率', flex: 8, minWidth: 58, align: TextAlign.right),
+    MoTableColumn(key: 9, label: '采样率', flex: 8, minWidth: 60, align: TextAlign.right),
+    MoTableColumn(key: 4, label: '大小', flex: 8, minWidth: 58, align: TextAlign.right),
+    MoTableColumn(key: 5, label: '修改时间', flex: 9, minWidth: 82, align: TextAlign.right),
   ];
 
   /// 用户拖拽后的列宽（像素）。键为列 key，值为宽度。
@@ -2036,21 +2003,21 @@ class _LibraryPageState extends State<LibraryPage> {
           }
         },
         onLongPress: () {
-          // 手机端长按 = 弹这一首的操作面板（2026-12-09 用户反馈「安卓端
-          // 没看到对应的选项」后改）。
+          // 长按 = **进入多选并选中这一行**，桌面与手机同语义。
           //
-          // 以前长按直接进多选态，然后要再点底栏「更多」才能找到功能，
-          // 路径太深、也不直观。现在长按直接列出这一首能做什么，面板里
-          // 第一项是「加入多选」，想批量再进去——两条路都留着。
-          if (Repo.isDesktop) {
-            setState(() {
-              _selectMode = true;
-              _selected.add(e.docId);
-              _dragSelecting = true;
-            });
-          } else {
-            _showRowActionSheet(e);
-          }
+          // 2026-12-10 用户明确要求：「长按应该是出来多选」。v0.3.30 那轮
+          // 为了「安卓端看不到读取参数/转 MP3」把手机端长按改成了弹单首
+          // 操作面板（`_showRowActionSheet`），结果长按退不出多选，用户
+          // 判定「长按逻辑被改坏了」——功能可达性不该拿掉基础手势来换。
+          //
+          // 现在回到 v0.3.28 的语义，那两个功能改由「多选后点底栏
+          // 【批量操作】」到达（见 `_moreForSelection`，里面已有
+          // 读取音频参数 / 转换为 MP3，单首时同样可用）。
+          setState(() {
+            _selectMode = true;
+            _selected.add(e.docId);
+            _dragSelecting = true;
+          });
         },
         onSecondaryTapUp: Repo.isDesktop
             ? (TapUpDetails d) {
@@ -2478,7 +2445,11 @@ class _LibraryPageState extends State<LibraryPage> {
     );
   }
 
-  /// 选中后的其它动作（补封面 / 补歌词）。
+  /// 选中后的操作面板（补参数 / 转 MP3 / 补标签封面歌词 / 改名 / 删除等）。
+  ///
+  /// 这是**手机端**的功能总入口：长按进多选后点底栏【批量操作】。
+  /// 2026-12-10 用户要求「长按应该是出来多选」，原先挂在长按上的单首面板
+  /// 不再出现，功能全部收到这里——只选中 1 行时，下面每一项就作用在那一首上。
   void _moreForSelection() {
     final List<VFile> files = <VFile>[];
     for (final Entry e in _shown) {
@@ -2488,7 +2459,8 @@ class _LibraryPageState extends State<LibraryPage> {
     if (files.isEmpty) return;
     showMoSheet<void>(
       context,
-      title: '对选中的 ${files.length} 首',
+      // 选中 1 行时说「对选中的 1 首」很别扭，单首直接报歌名范围
+      title: files.length == 1 ? '这一首' : '对选中的 ${files.length} 首',
       children: <Widget>[
         MoTile(
           title: '读取音频参数',
@@ -3029,9 +3001,21 @@ class _CoverRowState extends State<_CoverRow> {
   /// 手机端行右侧的信息块（大小 / 时长 / 音频参数）。
   ///
   /// 只在非表格模式用；表格模式由列区负责，SongRow 会忽略它。
+  ///
+  /// ## 2026-12-10 用户反馈「右侧数据显示不完整」的两处根因
+  ///
+  /// 1. **原来第一行就冠了 `if (!e.metaLoaded) return null`** —— 标签还没读到
+  ///    时整块返回 null，可「大小 / 时长」根本不依赖标签，于是冷启动那一屏
+  ///    右侧是空的。用户看到的就是「数据不完整」。
+  /// 2. **限宽 96dp 装不下参数行**。`192kbps · 44.1kHz · 立体声` 约 21 个
+  ///    半角字符，96dp 下必然触发 ellipsis，末尾的「立体声」被吃掉。
+  ///
+  /// 改法：大小 / 时长与 `metaLoaded` 解耦（有就显示）；限宽按屏幕宽度算
+  /// （窄屏 40%、封顶 150dp），保证参数行能完整放下；仍保留 ellipsis 兜底，
+  /// 避免超长文本把标题挤没。
   Widget? _phoneTrailing(BuildContext context, Entry e) {
-    if (!e.metaLoaded) return null;
     final Color dim = MoKit.sub(context);
+    // 大小 / 时长：不依赖标签是否读过，有值就显示
     final List<String> line1 = <String>[
       if (e.size > 0) _fmtSize(e.size),
       if (e.durationMs > 0) _fmtDuration(e.durationMs),
@@ -3039,11 +3023,12 @@ class _CoverRowState extends State<_CoverRow> {
     // 参数行：只在真的读到参数时才显示（避免一屏「—」）
     final String params = _fmtAudioParams(e);
     if (line1.isEmpty && params.isEmpty && !e.hasLyrics) return null;
+    // 限宽：窄屏取屏宽 40%（360dp → 144dp），封顶 150dp，下限 96dp。
+    // 参数行 `192kbps · 44.1kHz · 立体声` 在这种宽度下能整行放下。
+    final double screenW = MediaQuery.maybeOf(context)?.size.width ?? 360;
+    final double maxW = (screenW * 0.4).clamp(96.0, 150.0);
     return ConstrainedBox(
-      // 2026-12-10：限宽避免窄屏上把标题挤没。
-      // 手机屏宽 360dp 时，右侧信息最多占 96dp（约 1/4），标题仍有 ≥180dp。
-      // 超出用 ellipsis 截断，不换行（换行会让行高不一致）。
-      constraints: const BoxConstraints(maxWidth: 96),
+      constraints: BoxConstraints(maxWidth: maxW),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.end,
@@ -3141,6 +3126,14 @@ class _CoverRowState extends State<_CoverRow> {
         text: e.ext().replaceFirst('.', '').toUpperCase(),
         width: 0,
         align: TextAlign.center,
+        color: dim,
+      ),
+      // 2026-12-10 新增：时长列。没读到时长显示「—」，
+      // 与码率 / 采样率同一口径（0 表示「还没读过」，不是「时长为 0」）。
+      10: MoTableCell(
+        text: e.durationMs > 0 ? _fmtDuration(e.durationMs) : '—',
+        width: 0,
+        align: TextAlign.right,
         color: dim,
       ),
       // 码率 / 采样率：还没补参数时显示「—」（不是 0）

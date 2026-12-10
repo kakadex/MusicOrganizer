@@ -142,4 +142,108 @@ void main() {
     expect(n, 900);
     expect(ms, lessThan(3000), reason: '一次加载 900 张应远快于 920 次小文件读取，实测 $ms ms');
   });
+
+  // ─────────────────────────────────────────────────────────────────────
+  // 2026-12-10：换过曲库后封面包**永不瘦身**，导致启动读一堆用不上的图。
+  //
+  // 实测：包内 597 条全是旧曲库 `<旧曲库根>/...` 下的，当前曲库 87 首
+  // 是另一个根下的，命中率 0% —— 25.9MB 全白读，且 87 首封面每轮
+  // 启动都重读一遍（每首 512KB 头）。
+  //
+  // pruneToRoots 按**根目录前缀**剪枝，让包回落到真实规模。
+  // ─────────────────────────────────────────────────────────────────────
+  test('pruneToRoots：清掉不在当前曲库根下的条目，保留根下的', () async {
+    final CoverPackStore s = CoverPackStore.instance;
+    await s.ensureLoaded();
+    final VFile keep1 = song('D:/库A/1.mp3');
+    final VFile keep2 = song('D:/库A/2.mp3');
+    final VFile dead1 = song('D:/旧库B/1.mp3');
+    final VFile dead2 = song('D:/旧库B/2.mp3');
+    s.put(keep1, blob(100, 0x01));
+    s.put(keep2, blob(100, 0x02));
+    s.put(dead1, blob(100, 0x03));
+    s.put(dead2, blob(100, 0x04));
+    expect(s.entryCount, 4);
+
+    final int pruned = s.pruneToRoots(<String>['D:/库A']);
+
+    expect(pruned, 2, reason: '应清掉 2 条旧曲库的（真实场景：597 条清了 510）');
+    expect(s.entryCount, 2);
+    expect(s.peekOf(keep1), isNotNull, reason: '当前曲库的要保留');
+    expect(s.peekOf(keep2), isNotNull);
+    expect(s.has(dead1.docId), isFalse, reason: '旧曲库的不该留着');
+    expect(s.has(dead2.docId), isFalse);
+
+    // 落盘之后重启，清掉的不能回来（证明真的写进了文件，不只是内存）
+    await s.flush();
+    s.resetForTest();
+    CoverPackStore.dirOverride = () async => tmp;
+    expect(await s.ensureLoaded(), 2);
+    expect(s.has(dead1.docId), isFalse);
+  });
+
+  test('pruneToRoots：多目录时，某个根暂时读不到不会把它的缓存删光', () async {
+    final CoverPackStore s = CoverPackStore.instance;
+    await s.ensureLoaded();
+    final VFile a = song('D:/库A/1.mp3');
+    final VFile b = song('E:/库B/1.mp3');
+    s.put(a, blob(100, 0x11));
+    s.put(b, blob(100, 0x12));
+
+    // 两个根都还登记着，即使这次扫描只看到 A 的文件，B 的缓存也必须留着
+    final int pruned = s.pruneToRoots(<String>['D:/库A', 'E:/库B']);
+
+    expect(pruned, 0, reason: '两个根都有效，一条都不该删');
+    expect(s.peekOf(a), isNotNull);
+    expect(s.peekOf(b), isNotNull,
+        reason: 'B 暂时读不到不等于 B 被放弃，删了就要从头补一遍');
+  });
+
+  test('pruneToRoots：前缀必须带分隔符，<根>/MP3 不能误匹配 <根>/MP3OLD', () async {
+    final CoverPackStore s = CoverPackStore.instance;
+    await s.ensureLoaded();
+    // 合成路径：MP3OLD 与 MP3 只差后缀，但没有分隔符，不该被当作 MP3 的子目录
+    final VFile other = song('D:/MP3OLD/1.mp3');
+    s.put(other, blob(100, 0x21));
+
+    final int pruned = s.pruneToRoots(<String>['D:/MP3']);
+
+    expect(pruned, 1, reason: 'D:/MP3OLD 不在 D:/MP3/ 之下，应被清掉');
+    expect(s.has(other.docId), isFalse);
+  });
+
+  test('pruneToRoots：反斜杠与大写要能对上（Windows 路径形态）', () async {
+    final CoverPackStore s = CoverPackStore.instance;
+    await s.ensureLoaded();
+    final VFile f = song('D:/Music/Album/1.mp3');
+    s.put(f, blob(100, 0x31));
+
+    // 根用反斜杠 + 大写给出，必须仍能匹配
+    final int pruned = s.pruneToRoots(<String>[r'D:\MUSIC']);
+
+    expect(pruned, 0, reason: '归一后应命中，不能因为分隔符/大小写差异误删');
+    expect(s.peekOf(f), isNotNull);
+  });
+
+  test('pruneToRoots：没有可清的条目时返回 0（不白白重写整个包）', () async {
+    final CoverPackStore s = CoverPackStore.instance;
+    await s.ensureLoaded();
+    final VFile f = song('D:/库A/1.mp3');
+    s.put(f, blob(100, 0x05));
+    await s.flush();
+
+    final int pruned = s.pruneToRoots(<String>['D:/库A']);
+    expect(pruned, 0, reason: '全都在曲库里，不该清任何东西');
+    expect(s.entryCount, 1);
+  });
+
+  test('pruneToRoots：空包 / 空根列表都返回 0，不报错', () async {
+    final CoverPackStore s = CoverPackStore.instance;
+    await s.ensureLoaded();
+    expect(s.pruneToRoots(<String>['whatever']), 0);
+    s.put(song('D:/库A/1.mp3'), blob(100, 0x41));
+    expect(s.pruneToRoots(<String>[]), 0,
+        reason: '根列表为空说明还没登记曲库，此时绝不能清');
+    expect(s.entryCount, 1);
+  });
 }

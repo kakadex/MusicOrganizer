@@ -48,8 +48,73 @@ void main() {
     expect(g.size == f.size && g.lastModified == f.lastModified, isTrue);
   });
 
-  test('目录与非音频不进缓存', () {
-    final VFile dir = VFile(docId: 'd', name: '专辑', dir: true);
+  // ─────────────────────────────────────────────────────────────────────
+  // 2026-12-10：音频技术参数（采样率 / 声道 / 位深 / 编码）的往返。
+  //
+  // 为什么必须补这一组：用户报「重启应用后读取的数据丢失了」。
+  // 排查发现**整条链路原本零测试覆盖**——`LibraryCache` 里那四个字段
+  // （`r` / `ch` / `bd` / `cd`）写进去了、也能读回来，但没有任何用例
+  // 钉住它，所以谁把 `_encodeFile` 里那几行删了都不会变红。
+  //
+  // 这两条一起钉住：①四个字段都能原样往返；②值为 0 / 空时**不写进
+  // JSON**（省体积，且读回来仍是 0，不能变成 null 崩掉）。
+  // ─────────────────────────────────────────────────────────────────────
+  test('往返：采样率 / 声道 / 位深 / 编码这四个音频参数不丢', () {
+    final VFile f = audio('a');
+    f.cacheMeta(
+      Tags()..put('title', '无损曲目'),
+      durationMs: 275072,
+      bitrateKbps: 162,
+      sampleRate: 44100,
+      channels: 2,
+      bitDepth: 24,
+      codec: 'flac',
+    );
+    final Map<String, List<VFile>> back =
+        LibraryCache.decode(LibraryCache.encode(<String, List<VFile>>{
+      'root': <VFile>[f],
+    }));
+    final VFile g = back['root']!.first;
+    expect(g.cachedDurationMs, 275072);
+    expect(g.cachedBitrateKbps, 162);
+    expect(g.cachedSampleRate, 44100, reason: '采样率不能丢');
+    expect(g.cachedChannels, 2, reason: '声道数不能丢');
+    expect(g.cachedBitDepth, 24, reason: '位深不能丢');
+    expect(g.cachedCodec, 'flac', reason: '编码名不能丢');
+  });
+
+  test('音频参数为 0 / 空串时不写进 JSON，读回来仍是 0 / 空串', () {
+    final VFile f = audio('a');
+    // 只读标签、还没跑过 FFprobe 的典型状态
+    f.cacheMeta(Tags()..put('title', '还没读参数'));
+    expect(f.cachedSampleRate, 0);
+    expect(f.cachedChannels, 0);
+    expect(f.cachedBitDepth, 0);
+    expect(f.cachedCodec, '');
+
+    final Map<String, Object?> encoded = LibraryCache.encode(
+      <String, List<VFile>>{
+        'root': <VFile>[f],
+      },
+    );
+    final Map<String, Object?> item = ((encoded['roots']
+            as Map<String, Object?>)['root'] as List<Object?>).first
+        as Map<String, Object?>;
+    // 四个键都不该出现（省体积）
+    expect(item.containsKey('r'), isFalse);
+    expect(item.containsKey('ch'), isFalse);
+    expect(item.containsKey('bd'), isFalse);
+    expect(item.containsKey('cd'), isFalse);
+
+    final VFile g =
+        LibraryCache.decode(encoded)['root']!.first;
+    expect(g.cachedSampleRate, 0);
+    expect(g.cachedChannels, 0);
+    expect(g.cachedBitDepth, 0);
+    expect(g.cachedCodec, '');
+  });
+
+  test('目录与非音频不进缓存', () {    final VFile dir = VFile(docId: 'd', name: '专辑', dir: true);
     final VFile txt = VFile(docId: 't', name: 't.txt', size: 10, lastModified: 1);
     final Map<String, List<VFile>> back =
         LibraryCache.decode(LibraryCache.encode(<String, List<VFile>>{
