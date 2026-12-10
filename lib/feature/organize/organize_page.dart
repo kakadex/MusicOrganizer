@@ -874,7 +874,11 @@ class _OrganizePageState extends State<OrganizePage> {
                 // 为什么做成按钮而不是默认跑：指纹要解码音频，实测 0.5~2 秒/首，
                 // 5 组 10 首就要 5~20 秒（对比不做兜底的 117ms）。曲库越大越慢，
                 // 所以只在用户主动点时才跑。
-                if (lookalikes.any((DuplicateGroup g) => g.fingerprintScore == null))
+                //
+                // 2026-12-10 修 M-5：判据从 `fingerprintScore == null` 改成
+                // `!fingerprintRan`。旧判据把「没跑过」和「跑过但算不出分」
+                // 混成一个 null，于是**跑完按钮还在**，用户反复点、反复白等。
+                if (lookalikes.any((DuplicateGroup g) => !g.fingerprintRan))
                   Padding(
                     padding: const EdgeInsets.fromLTRB(
                         MoKit.pagePad, 0, MoKit.pagePad, 6),
@@ -1031,6 +1035,10 @@ class _OrganizePageState extends State<OrganizePage> {
   ) {
     final List<DuplicateGroup> moved = <DuplicateGroup>[];
     for (final DuplicateGroup g in lookalikes) {
+      // 这里判 `fingerprintScore == null` 是**对的**，与上面按钮判据不同：
+      // - 按钮判 `!fingerprintRan`（跑没跑过）→ 跑过就别再让他点
+      // - 这里判 `score == null`（有没有确认成同一录音）→ 没分就留在疑似区
+      // 两者语义不同，2026-12-10 修 M-5 时刻意没有统一。
       if (g.fingerprintScore == null) continue; // 没被指纹确认，留在原地
       moved.add(g);
     }
@@ -1054,6 +1062,20 @@ class _OrganizePageState extends State<OrganizePage> {
     final Color tag = lookalike ? MoKit.sub(context) : MoKit.ok(context);
     // 「建议保留」= 组里最好的一份（时长最长 / 码率最高 / 体积最大）
     final int keep = DuplicateGroup.recommendKeepBest(g);
+    // 2026-12-10 修 M-4：用 contentLabel 生成徽章文案。
+    //
+    // 原来这里硬编码 `lookalike ? '内容不同' : '内容一致'`，于是
+    // `DuplicateGroup.contentLabel` 那套「指纹相似度 92%」的文案**从来没显示过**
+    // ——用户看不到「这组是靠指纹才确认的、字节其实不同」这个关键区别，
+    // 会以为和逐字节一致的组一样可以无脑删。
+    //
+    // 现在：有指纹分时徽章直接写明相似度；没有时退回原来的两态文案
+    // （`contentLabel` 对「逐字节一致」返回的是长句，徽章位置放不下，
+    // 所以只有指纹确认的场景用到它，其余保持短标签）。
+    final String badgeText = (g.content == DuplicateGroup.contentSame &&
+            g.fingerprintScore != null)
+        ? '指纹 ${(g.fingerprintScore! * 100).round()}%'
+        : (lookalike ? '内容不同' : '内容一致');
     return Padding(
       padding: const EdgeInsets.fromLTRB(MoKit.pagePad, 6, MoKit.pagePad, 6),
       child: Column(
@@ -1067,7 +1089,7 @@ class _OrganizePageState extends State<OrganizePage> {
                 decoration: BoxDecoration(
                     color: tag.withValues(alpha: 0.16),
                     borderRadius: BorderRadius.circular(6)),
-                child: Text(lookalike ? '内容不同' : '内容一致',
+                child: Text(badgeText,
                     style: TextStyle(fontSize: 10, color: tag)),
               ),
               if (g.suspect)

@@ -34,12 +34,27 @@ class DuplicateGroup {
   /// 内容核验结果（[contentUnknown] / [contentSame] / [contentDiff]）。
   int content = DuplicateGroup.contentUnknown;
 
-  /// 声学指纹复核的相似度（0..1）；null 表示没跑过指纹兜底。
+  /// 声学指纹复核的相似度（0..1）；null 表示**没有可用的相似度数值**。
   ///
   /// 只在「深度核验」（用户手动触发）且字节比对判为不同时才会被填上。
   /// 有值说明这一组是**靠指纹**才确认成同一录音的 —— 界面上可以据此
   /// 显示「指纹确认」，让用户知道这不是逐字节一致。
+  ///
+  /// ⚠ 2026-12-10 修 M-5：**不要用 `== null` 判断「没跑过」**。
+  /// 旧实现里 null 同时表示两件事：「深度核验没跑过」和「跑过但算不出分」，
+  /// 界面据此判断按钮可用性 → 永远可点 → 用户反复点、反复白等约 4.9 秒。
+  /// 现在「跑没跑过」看 [fingerprintRan]，「分数是多少」才看这个字段。
   double? fingerprintScore;
+
+  /// 是否已经跑过深度核验（声学指纹）。
+  ///
+  /// 2026-12-10 新增（修 M-5）：把「跑没跑过」从 [fingerprintScore] 里拆出来。
+  /// - `false`：没跑过 → 按钮可用，跑完置 `true`
+  /// - `true` 且 [fingerprintScore] 有值 → 算出分了
+  /// - `true` 且 [fingerprintScore] 为 null → 跑了但算不出（文件读不到等）
+  ///
+  /// 这样界面就能区分「还没跑（该让用户点）」与「跑过了没结果（别让他白等）」。
+  bool fingerprintRan = false;
 
   /// 这一组最多能省多少空间（全部删掉只剩一个）。
   int wastedBytes() {

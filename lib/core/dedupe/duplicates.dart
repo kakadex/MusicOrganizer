@@ -349,11 +349,16 @@ abstract final class Duplicates {
           g.fingerprintScore = minSim;
         }
         // 有任一对低于阈值 / 解码失败：维持 contentDiff
+        // 2026-12-10 修 M-5：跑过就要置 fingerprintRan，无论出没出结果。
+        // 否则界面分不清「没跑过（可点）」与「跑过但没分（别让他白等）」。
+        g.fingerprintRan = true;
       } catch (e) {
         // 2026-12-10 修 M-1：原来 catch (_) 完全吞掉，全失败时用户只看到
         // 「0 组确认」，无法区分「真的都不同」和「整批都崩了」。
         // 只记序号与异常类型，不记文件名/路径（符合 Log.sanitize 口径）。
         Log.warn('[Duplicates] 指纹复核第 ${i + 1} 组失败：${e.runtimeType}');
+        // 2026-12-10 修 M-5：整组跑崩了也算「跑过」，否则用户会反复点。
+        g.fingerprintRan = true;
       }
     }
     onFingerprintProgress?.call(needFingerprint.length, needFingerprint.length);

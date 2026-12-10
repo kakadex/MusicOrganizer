@@ -83,14 +83,19 @@ abstract final class LibraryCache {
       // 歌词被「太长不落盘」扔掉时留个记号：下次启动据此知道它其实有歌词，
       // 不至于被当成缺歌词的歌反复重读 / 反复联网补
       if (f.cachedLyricsOversize) out['L'] = 1;
-      if (f.cachedDurationMs > 0) out['u'] = f.cachedDurationMs;
-      if (f.cachedBitrateKbps > 0) out['b'] = f.cachedBitrateKbps;
-      // 2026-12-09：音频技术参数（FFprobe 读的），与标签分开存
-      if (f.cachedSampleRate > 0) out['r'] = f.cachedSampleRate;
-      if (f.cachedChannels > 0) out['ch'] = f.cachedChannels;
-      if (f.cachedBitDepth > 0) out['bd'] = f.cachedBitDepth;
-      if (f.cachedCodec.isNotEmpty) out['cd'] = f.cachedCodec;
     }
+    // 2026-12-09：音频技术参数（FFprobe 读的），与标签分开存。
+    //
+    // 2026-12-10 修 M-2：这五行原来写在上面 `if (tags != null)` 块**内部**，
+    // 结果是「没读到标签的文件」——恰恰是用户最想看清参数的那批——
+    // 参数永远不进缓存，重启后又变「—」。
+    // 它们只依赖 `f.cachedXxx`，与 tags 是否为 null 无关，必须放在块外。
+    if (f.cachedDurationMs > 0) out['u'] = f.cachedDurationMs;
+    if (f.cachedBitrateKbps > 0) out['b'] = f.cachedBitrateKbps;
+    if (f.cachedSampleRate > 0) out['r'] = f.cachedSampleRate;
+    if (f.cachedChannels > 0) out['ch'] = f.cachedChannels;
+    if (f.cachedBitDepth > 0) out['bd'] = f.cachedBitDepth;
+    if (f.cachedCodec.isNotEmpty) out['cd'] = f.cachedCodec;
     return out;
   }
 
@@ -114,20 +119,28 @@ abstract final class LibraryCache {
       dir: false,
     );
     final Object? tags = raw['g'];
+    // 2026-12-10 修 M-2（解码侧）：参数与标签**分开解码**。
+    //
+    // 编码侧已经改成「没标签的文件也写参数」，但解码侧原来仍把参数读取
+    // 整段包在 `if (tags is Map)` 里 —— 没标签的条目即使 JSON 里带着
+    // 'r'/'ch'/'bd'/'cd'，读回来照样是 0。
+    // 只改编码不改解码 = 白改（这是同一处缺陷的另一半）。
+    Object? dur, br, sr, chn, bd, cd;
+    Object? cover, lyric, oversize;
     if (tags is Map) {
       final Tags t = Tags();
       tags.forEach((Object? k, Object? v) {
         if (k is String && v is String) t.put(k, v);
       });
-      final Object? cover = raw['c'];
-      final Object? lyric = raw['l'];
-      final Object? oversize = raw['L'];
-      final Object? dur = raw['u'];
-      final Object? br = raw['b'];
-      final Object? sr = raw['r'];
-      final Object? chn = raw['ch'];
-      final Object? bd = raw['bd'];
-      final Object? cd = raw['cd'];
+      cover = raw['c'];
+      lyric = raw['l'];
+      oversize = raw['L'];
+      dur = raw['u'];
+      br = raw['b'];
+      sr = raw['r'];
+      chn = raw['ch'];
+      bd = raw['bd'];
+      cd = raw['cd'];
       f.cacheMeta(
         t,
         cover: cover == 1,
@@ -139,6 +152,16 @@ abstract final class LibraryCache {
         channels: chn is int ? chn : 0,
         bitDepth: bd is int ? bd : 0,
         codec: cd is String ? cd : '',
+      );
+    } else {
+      // 没标签：只把音频参数补上，tags 保持 null（不伪造「读过了标签」）
+      f.cacheAudioMeta(
+        durationMs: raw['u'] is int ? raw['u']! as int : 0,
+        bitrateKbps: raw['b'] is int ? raw['b']! as int : 0,
+        sampleRate: raw['r'] is int ? raw['r']! as int : 0,
+        channels: raw['ch'] is int ? raw['ch']! as int : 0,
+        bitDepth: raw['bd'] is int ? raw['bd']! as int : 0,
+        codec: raw['cd'] is String ? raw['cd']! as String : '',
       );
     }
     return f;

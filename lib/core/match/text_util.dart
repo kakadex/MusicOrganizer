@@ -640,12 +640,74 @@ abstract final class TextUtil {
   ///
   /// 注意：这些词**不是**丢掉就不管了 —— 调用方要拿它们做版本判定
   /// （见 [extractVersionTags]），否则 `Song` 与 `Song (Live)` 会被当成同一首。
+  ///
+  /// ## ⚠ 2026-12-10 修：单字 `版` 造成过度剥离
+  ///
+  /// 原来这里有一个单字 `'版'`，而 [_looksLikeVersionBlock] 用的是
+  /// `low.contains(w)` —— 只要块里出现「版」就算命中。实测后果：
+  ///
+  /// | 输入 | 旧输出 | 对不对 |
+  /// |---|---|---|
+  /// | `Song (限量版)` | `Song` | ❌ 限量版是真版本差异，不该剥 |
+  /// | `Song (电影版)` | `Song` | ❌ 同上 |
+  /// | `Song (CD版)` | `Song` | ✅ 该剥 |
+  ///
+  /// 更糟的是 `offer_score.dart` 的 `variantWords` 里没有「版」，
+  /// 所以 `isVariant('Song (限量版)', 'Song')` 返回 **false** ——
+  /// 剥离把差异抹平、变体判定又没有兜住，**两处叠加导致限量版与普通版
+  /// 被判成同一首，标签会被写错**。
+  ///
+  /// 现在把单字 `'版'` 从词表移除，改由 [_looksLikeVersionBlock] 里的
+  /// [_genericVersionSuffixRe] 用「前置至少 1 字 + 整块 ≤ 6 字」判定：
+  /// `CD版` / `伴奏版` / `现场版` 仍然剥，`限量版` / `电影版` 不再剥。
   static const List<String> versionWords = <String>[
     'live', '现场', '演唱会', 'remix', '混音', '伴奏', 'instrumental',
     'karaoke', 'ktv', 'cover', '翻唱', 'demo', 'acoustic', '不插电',
     'radio edit', 'extended', 'club mix', 'dj版', '片段', '铃声', '试听',
     '女声版', '男声版', '重制', 'remaster', 'remastered', 'mono', 'stereo',
-    'edit', 'version', '版',
+    'edit', 'version',
+  ];
+
+  /// 「XX版」这类**短**版本块：`CD版` / `伴奏版` / `现场版` / `DJ版`。
+  ///
+  /// 判据刻意写成「前置至少 1 字 + 总长 ≤ 6」而不是「含『版』就剥」：
+  /// - `CD版`（3 字）→ 命中，剥
+  /// - `伴奏版`（3 字）→ 命中，剥
+  /// - `限量版`（3 字）→ **也会命中**，所以下面还有一道排除名单
+  /// - `电影版`（3 字）→ 同上
+  ///
+  /// 单靠长度分不开「该剥的 CD版」与「不该剥的 限量版」——两者都是 3 字。
+  /// 真正能分开的是**语义**：限量版/电影版属于「不同录音/不同发行」，
+  /// 是用户要区分的版本差异，不是需要被抹掉的装饰。
+  static final RegExp _genericVersionSuffixRe = RegExp(r'^.+\s*版$');
+
+  /// 「XX版」里**不该被当成装饰剥掉**的词（它们是真版本差异）。
+  ///
+  /// 这些词剥离后会与普通版撞成同一个标题，而 `isVariant` 又拦不住，
+  /// 结果就是「把限量版的标签写到普通版头上」。宁可多留几个字，也不能剥错。
+  ///
+  /// 新增口径：只要某个「…版」表示**不同的录音 / 不同的发行 / 不同的内容**，
+  /// 就应该加进来；只有表示**编码或演绎方式的同一首歌**才允许剥
+  /// （CD版 / 伴奏版 / 现场版 / DJ版 这类）。
+  static const List<String> _keepVersionSuffixWords = <String>[
+    '限量版', '电影版', '电视剧版', '剧场版', '纪念版', '珍藏版', '豪华版',
+    '特别版', '完整版', '加长版', '试听版', '预告版', '国语版', '粤语版',
+    '英文版', '日语版', '韩语版', '重制版', '修复版', '数字版', '实体版',
+  ];
+
+  /// **强版本标记**：命中就意味着「这段音频本身不是同一份」。
+  ///
+  /// 它们比 [_keepVersionSuffixWords]（发行/语言标签）更本质，所以优先级更高。
+  ///
+  /// 为什么需要这一层（2026-12-10 审查时发现）：
+  /// `Song (伴奏完整版)` 同时含「伴奏」（强标记，该剥）和「完整版」（保留词）。
+  /// 旧逻辑先查保留词、用 `contains` 判断 → 整块被保留下来，于是
+  /// **伴奏版与正式版会被当成同一首**（伴奏几乎必然不是用户要写标签的那一份）。
+  ///
+  /// 现在：只要块里出现强标记，就剥离，不再看保留词。
+  static const List<String> _strongVariantMarks = <String>[
+    '伴奏', '纯音乐', 'instrumental', 'karaoke', 'ktv', 'remix', '混音',
+    '现场', 'live', 'cover', '翻唱', '清唱', 'acapella', 'a cappella',
   ];
 
   /// 括号包裹的整块（中英文圆括号、方括号、中文方头括号）。
@@ -699,14 +761,44 @@ abstract final class TextUtil {
   }
 
   /// 括号内的内容是否「整块都是版本信息」。
+  ///
+  /// 2026-12-10 修：除了查 [versionWords]，还要处理「XX版」这种
+  /// **词表里没有、但结构上像版本标记**的短块。判定顺序（**不能改**）：
+  ///
+  /// 1. **强版本标记优先**（[_strongVariantMarks]）：`伴奏` / `翻唱` / `现场`
+  ///    这类意味着「音频本身不是同一份」，命中就剥，**不再看后面的保留名单**。
+  ///    这一步必须排第一，否则 `Song (伴奏完整版)` 会被「完整版」保护住。
+  /// 2. 再查保留名单（[_keepVersionSuffixWords]）：限量版 / 电影版 / 完整版…
+  ///    这些是发行标签，剥了会让不同版撞车 → 返回 false，不剥。
+  /// 3. 再查 [versionWords]（live/remix/…，已排除「版」字）→ 命中即剥。
+  /// 4. 最后查 [_genericVersionSuffixRe]（`CD版`/`电台版` 这类短块）→ 命中即剥。
   static bool _looksLikeVersionBlock(String inner) {
     if (inner.trim().isEmpty) return false;
     final String low = inner.toLowerCase();
+    final String trimmed = inner.trim();
     // 短块（≤ 24 字符）且含版本词 → 认为是版本标记
     // 长块通常是描述性文字（如歌词片段），不当版本信息剥
     if (inner.length > 24) return false;
+
+    // ① 强版本标记：优先级最高，命中直接剥（见方法注释的 `伴奏完整版` 例子）
+    for (final String w in _strongVariantMarks) {
+      if (low.contains(w)) return true;
+    }
+
+    // ② 保留名单：这些是「不同发行/不同内容」，剥了会让它们与普通版撞车
+    for (final String w in _keepVersionSuffixWords) {
+      if (trimmed.contains(w)) return false;
+    }
+
+    // ③ 普通版本词表
     for (final String w in versionWords) {
       if (low.contains(w)) return true;
+    }
+
+    // ④ 「XX版」结构：前置至少 1 个非空字符 + 以「版」结尾，且整块不超过 6 字。
+    //    6 字是为了挡住 `红楼梦主题曲钢琴演奏版` 这类描述性长块。
+    if (trimmed.length <= 6 && _genericVersionSuffixRe.hasMatch(trimmed)) {
+      return true;
     }
     return false;
   }

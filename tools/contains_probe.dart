@@ -15,10 +15,26 @@ import 'package:musicorganizer/core/match/text_util.dart';
 
 String f4(double v) => v.toStringAsFixed(4);
 
-/// 当前实现：0.80 + 0.20 × 长度比。
-double current(double ratio) => 0.80 + 0.20 * ratio;
+/// 当前实现：**直接调真实函数**，不再在这里手抄一份。
+///
+/// 2026-12-10 修 L-5：这个函数原来写死成 `0.80 + 0.20 * ratio`，而真实实现
+/// 早就是 `0.30 + 0.65 * ratio`（`text_util.dart:280` 的 `containsSimilarity`）。
+/// 于是「当前」那一列打印的是旧公式，看输出会得出错误结论。
+///
+/// 改成调用真实函数后，这份探针**不可能再与生产实现漂移**——比改数字更彻底。
+double current(double ratio) {
+  // 造两个长度比等于 ratio 的字符串：长的 100 个字符，短的 100×ratio 个，
+  // 且短的必须是长的子串（整串重复同一字符即可）。
+  final int longLen = 100;
+  final int shortLen = (longLen * ratio).round().clamp(1, longLen);
+  return TextUtil.containsSimilarity(
+    'x' * longLen,
+    'x' * shortLen,
+  );
+}
 
 /// 方案 A：按长度比线性（0.30 → 0.95），比值越低分越少。
+/// 注：这就是现在生产用的公式，保留作对照基线。
 double planA(double ratio) => 0.30 + 0.65 * ratio;
 
 /// 方案 B：用长度比的平方根，短串不至于掉太狠。

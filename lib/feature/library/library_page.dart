@@ -643,6 +643,25 @@ class _LibraryPageState extends State<LibraryPage> {
         default:
           r = a.name.toLowerCase().compareTo(b.name.toLowerCase());
       }
+      // 2026-12-10 修 H-8：**空值必须钉在末尾，不能被降序取反翻到最前**。
+      //
+      // 旧写法是「先排序 → 再 `if (_desc) r = -r;`」，而 `_sortByValue` 对
+      // 空值返回 +1（意为「排后」）。降序时 +1 被翻成 −1 → 空值顶到**最前**，
+      // 与 `_sortByValue` 注释宣称的「无论升降序都排最后」正好相反。
+      //
+      // 实测场景：曲库刚扫完时大部分歌的码率/采样率/时长都是 0，
+      // 用户点「码率」列头切降序 → 第一屏全是「—」。
+      //
+      // 正确顺序：**先取反，再把空值钉到尾部**。这样升序降序都由最后这一步
+      // 统一保证「空值在后」，取反只作用于「有效值之间」的相对顺序。
+      final bool aEmpty = _isEmptySortValue(_sort, a);
+      final bool bEmpty = _isEmptySortValue(_sort, b);
+      if (aEmpty || bEmpty) {
+        // 两个都空：按 docId 兜底保证顺序稳定
+        if (aEmpty && bEmpty) return a.docId.compareTo(b.docId);
+        // 一个空一个非空：空的那个永远排后（与升/降序无关）
+        return aEmpty ? 1 : -1;
+      }
       if (_desc) r = -r;
       // 同分时按 docId 兜底，避免每次刷新顺序乱跳
       return r != 0 ? r : a.docId.compareTo(b.docId);
@@ -650,10 +669,39 @@ class _LibraryPageState extends State<LibraryPage> {
     setState(() => _shown = out);
   }
 
+  /// 当前排序列下，这条记录的值是否算「空」（未读到）。
+  ///
+  /// 只有数值型的三个排序列（码率 8 / 采样率 9 / 时长 10）才有「空」的概念；
+  /// 其余列（文件名、标题…）一律返回 false，走原来的比较逻辑。
+  ///
+  /// 抽成函数是为了让 [\_applyFilter] 里的排序闭包**不用逐个 case 分支判断**，
+  /// 也让「哪些列有空值」这件事只有一处定义。
+  static bool _isEmptySortValue(int sort, Entry e) {
+    switch (sort) {
+      case 8:
+        return e.bitrateKbps <= 0;
+      case 9:
+        return e.sampleRate <= 0;
+      case 10:
+        return e.durationMs <= 0;
+      default:
+        return false;
+    }
+  }
+
   /// 数值排序：0 视为「没读到」，无论升降序都排最后。
   ///
   /// 为什么要这样：曲库刚扫完时大部分歌还没补音频参数（0），
   /// 若按普通数值比较，升序时这些 0 会占满第一屏，用户以为参数全是空的。
+  ///
+  /// 2026-12-10（修 H-8）：**光靠这里的 +1/−1 不够**。本函数的返回值会被
+  /// 外层的 `if (_desc) r = -r;` 翻符号，降序时空值就跑到最前了。
+  ///
+  /// 现在 `_applyFilter` 的排序闭包里有 `_isEmptySortValue` 守卫，会在取反
+  /// **之前**就把「有一个是空值」的情况短路掉并返回（空值排后）。
+  /// 也就是说：**空值对不会走到这个函数的返回值**，这个函数实际只处理
+  /// 「两边都有值」的比较。这里的空值分支保留作兜底 —— 万一将来有人在别处
+  /// 直接调用它（绕过守卫），行为仍然是「空值排后」而不是瞎排。
   static int _sortByValue(int a, int b) {
     final bool aEmpty = a <= 0;
     final bool bEmpty = b <= 0;
