@@ -14,6 +14,10 @@ class MemStore implements FileStore {
   final Map<String, VFile> docs = <String, VFile>{};
   final Map<String, List<String>> kids = <String, List<String>>{};
 
+  // 内存桩：docId 不是真实路径
+  @override
+  bool get docIdIsLocalPath => false;
+
   @override
   Future<T> runInteractive<T>(Future<T> Function() action) => action();
 

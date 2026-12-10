@@ -46,6 +46,19 @@ void main() {
     });
 
     test('清单 version 必须等于仓库 VERSION（漏更必红）', () {
+      // 出测试包时会先升 VERSION 而故意不更清单（还没发版，更了等于让用户
+      // 去下一个不存在的包）。这种情况用 RELEASE_PENDING.md 显式标出，
+      // 本条标 **跳过**（输出 `~N`，可见），而不是静默通过。
+      //
+      // 为什么不用 if 直接 return：return 会让这条显示成「通过」，
+      // 与真正校验通过混在一起 —— 那就是 2026-12-10 审查发现的假绿。
+      if (File('RELEASE_PENDING.md').existsSync()) {
+        markTestSkipped(
+          '这是测试包（RELEASE_PENDING.md 存在），清单指向已发布的旧版本。'
+          '正式发版更新 latest.txt 后请删掉 RELEASE_PENDING.md，本条会恢复真跑。',
+        );
+        return;
+      }
       final Release? r = AppUpdate.parseManifest(manifestText, _manifestUrl);
       expect(r, isNotNull);
       expect(

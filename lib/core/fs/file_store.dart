@@ -81,6 +81,31 @@ abstract class FileStore {
   /// 用本地缓存文件覆盖写回文档（截断写）。
   Future<void> writeFromLocal(VFile f, File cacheSource);
 
+  /// 这个实现的 [VFile.docId] 是否**本身就是可用的本地文件路径**。
+  ///
+  /// ## 为什么需要这个（2026-12-10 修 H-4）
+  ///
+  /// 需要把文件交给外部工具（FFmpeg / FFprobe）时，桌面端可以直接用
+  /// `docId`，安卓 SAF 必须先 `copyToLocal` 拿副本。原先是靠正则去猜
+  /// `docId` 的形态：
+  ///
+  /// ```dart
+  /// RegExp(r'^[0-9A-Fa-f\-]+:')   // 只匹配十六进制前缀
+  /// ```
+  ///
+  /// 这条判据把**两个方向都判反**（实测 8 条真实路径错 5 条）：
+  /// - 安卓内部存储 `primary:Music/a.mp3`：`primary` 含 p/r/i/m/y 不是纯十六进制
+  ///   → 正则不命中 → 落回「含冒号即桌面」→ **误判成桌面**，把 SAF id 直接交给
+  ///   FFprobe，必然失败（安卓上两个功能 100% 不可用）。
+  /// - 桌面 `C:/Music/a.mp3`：`C` 恰好是十六进制字符 → 正则命中 → **误判成 SAF**，
+  ///   每首歌白复制一遍整个文件。
+  ///
+  /// 根因是「拿字符串形态去推断平台」这件事本身不可靠。平台信息在实现里是
+  /// 已知的，直接问实现即可。
+  ///
+  /// 默认 false（保守：当作需要复制）。真实实现必须覆盖它。
+  bool get docIdIsLocalPath => false;
+
   Future<VFile> createFile(VFile parent, String name, String mime);
 
   Future<VFile> createDir(VFile parent, String name);

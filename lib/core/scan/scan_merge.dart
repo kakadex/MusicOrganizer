@@ -69,7 +69,11 @@ abstract final class ScanMerge {
             lyrics: old.cachedHasLyrics,
             lyricsOversize: old.cachedLyricsOversize,
             durationMs: old.cachedDurationMs,
-            bitrateKbps: old.cachedBitrateKbps);
+            bitrateKbps: old.cachedBitrateKbps,
+            sampleRate: old.cachedSampleRate,
+            channels: old.cachedChannels,
+            bitDepth: old.cachedBitDepth,
+            codec: old.cachedCodec);
         reused++;
       } else {
         f.clearMeta();

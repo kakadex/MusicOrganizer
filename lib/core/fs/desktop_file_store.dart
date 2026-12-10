@@ -115,6 +115,13 @@ class DesktopFileStore implements FileStore {
   @override
   Uri documentUri(String id) => Uri.file(id);
 
+  /// 桌面端 [VFile.docId] 就是真实文件路径（`_canonicalize(path)` 的产物），
+  /// 可以直接交给 FFmpeg / FFprobe，不需要先复制副本。
+  ///
+  /// 见 [FileStore.docIdIsLocalPath] 的说明（2026-12-10 修 H-4）。
+  @override
+  bool get docIdIsLocalPath => true;
+
   /// 用系统默认播放器打开一首歌（Windows：shell start）。
   /// 返回 null=成功，否则为失败原因。
   ///

@@ -130,6 +130,13 @@ class SafFileStore implements FileStore {
   @override
   Uri documentUri(String id) => Uri.parse('saf:$id');
 
+  /// 安卓 SAF 的 [VFile.docId] 是 `primary:Music/a.mp3` 这类文档 id，
+  /// **不是**可用的文件路径，必须 `copyToLocal` 后才能交给 FFmpeg / FFprobe。
+  ///
+  /// 见 [FileStore.docIdIsLocalPath] 的说明（2026-12-10 修 H-4）。
+  @override
+  bool get docIdIsLocalPath => false;
+
   /// 用系统播放器打开一首歌；返回 null=成功，否则为失败原因。
   @override
   Future<String?> openWithPlayer(VFile f) async {

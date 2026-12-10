@@ -249,6 +249,15 @@ class TagTransaction {
     // 表示这次没动封面，沿用旧值）。必须在 clearMeta 之前取。
     final bool hadCover = f.cachedHasCover;
 
+    // 2026-12-10 修 H-5：音频技术参数也要在 clearMeta 之前存快照，
+    // 成功后原样写回（cacheMeta 不传就会清零）。
+    final int hadDurationMs = f.cachedDurationMs;
+    final int hadBitrateKbps = f.cachedBitrateKbps;
+    final int hadSampleRate = f.cachedSampleRate;
+    final int hadChannels = f.cachedChannels;
+    final int hadBitDepth = f.cachedBitDepth;
+    final String hadCodec = f.cachedCodec;
+
     File? tmp;
     File? backup;
     _Backup? batchItem; // 非空 = 备份要留到批结束（整批回滚用），不能随手删
@@ -415,6 +424,15 @@ class TagTransaction {
         verify,
         cover: cover == null ? hadCover : cover.isNotEmpty,
         lyrics: verify.get(Tags.lyrics).trim().isNotEmpty,
+        // 2026-12-10 修 H-5：上面 f.clearMeta() 把 6 个音频参数字段全清了，
+        // 这里必须把它们补回来，否则「读取音频参数」补好的值会在每次
+        // 标签写入后变成 0 / 空串。用写入前记录的 had* 快照。
+        durationMs: hadDurationMs,
+        bitrateKbps: hadBitrateKbps,
+        sampleRate: hadSampleRate,
+        channels: hadChannels,
+        bitDepth: hadBitDepth,
+        codec: hadCodec,
       );
       await onRefresh?.call(f);
       batchItem?.entryId = entryId;

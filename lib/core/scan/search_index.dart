@@ -55,6 +55,14 @@ class Entry {
   /// 码率（kbps）；0 = 还没读到或取不到。
   int bitrateKbps = 0;
 
+  /// 采样率（Hz）/ 声道数 / 位深 / 编码名；0 或空串 = 还没读到。
+  ///
+  /// 2026-12-09 新增：由 FFprobe 读取（见 `core/audio/audio_probe.dart`）。
+  int sampleRate = 0;
+  int channels = 0;
+  int bitDepth = 0;
+  String codec = '';
+
   /// 有没有歌词（同名 .lrc 或标签内嵌）。
   bool hasLyrics = false;
 
@@ -157,6 +165,26 @@ class Entry {
     lyrics = _clip(text);
     hasLyrics = true;
     renormalize();
+  }
+
+  /// 写入音频技术参数（FFprobe 读的）。
+  ///
+  /// 与 [applyTags] 分开：参数是另一次 IO（每首约 33ms），补完不该让
+  /// 标签缓存失效、也不该触发 [renormalize]（参数不参与搜索归一）。
+  void applyAudioMeta({
+    int? durationMs,
+    int? bitrateKbps,
+    int? sampleRate,
+    int? channels,
+    int? bitDepth,
+    String? codec,
+  }) {
+    if (durationMs != null && durationMs > 0) this.durationMs = durationMs;
+    if (bitrateKbps != null && bitrateKbps > 0) this.bitrateKbps = bitrateKbps;
+    if (sampleRate != null && sampleRate > 0) this.sampleRate = sampleRate;
+    if (channels != null && channels > 0) this.channels = channels;
+    if (bitDepth != null && bitDepth > 0) this.bitDepth = bitDepth;
+    if (codec != null && codec.isNotEmpty) this.codec = codec;
   }
 
   /// 预计算归一串；任何字段变化后都要调一次。

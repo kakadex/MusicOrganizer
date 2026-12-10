@@ -55,6 +55,16 @@ class VFile {
   int cachedDurationMs = 0;
   int cachedBitrateKbps = 0;
 
+  /// 上次读到的采样率（Hz）/ 声道数 / 位深 / 编码名。
+  ///
+  /// 2026-12-09 新增：这四个由 FFprobe 读取（见 `core/audio/audio_probe.dart`）。
+  /// 之前只有时长与码率两个字段，而且**生产路径从未赋值**，等于没有。
+  /// 0 / 空串表示「还没读过或读不到」。
+  int cachedSampleRate = 0;
+  int cachedChannels = 0;
+  int cachedBitDepth = 0;
+  String cachedCodec = '';
+
   VFile({
     required this.docId,
     this.parentId,
@@ -109,13 +119,41 @@ class VFile {
       bool lyrics = false,
       bool lyricsOversize = false,
       int durationMs = 0,
-      int bitrateKbps = 0}) {
+      int bitrateKbps = 0,
+      int sampleRate = 0,
+      int channels = 0,
+      int bitDepth = 0,
+      String codec = ''}) {
     cachedTags = tags == null ? Tags() : tags.copy();
     cachedHasCover = cover;
     cachedHasLyrics = lyrics;
     cachedLyricsOversize = lyricsOversize;
     cachedDurationMs = durationMs;
     cachedBitrateKbps = bitrateKbps;
+    cachedSampleRate = sampleRate;
+    cachedChannels = channels;
+    cachedBitDepth = bitDepth;
+    cachedCodec = codec;
+  }
+
+  /// 只更新音频参数，不动标签与封面 / 歌词标记。
+  ///
+  /// 用途：扫描完标签后单独补参数（FFprobe 是另一次 IO），不该把标签缓存
+  /// 连带重置——否则 `metaCached()` 会变假，触发一次多余的整文件重读。
+  void cacheAudioMeta({
+    int? durationMs,
+    int? bitrateKbps,
+    int? sampleRate,
+    int? channels,
+    int? bitDepth,
+    String? codec,
+  }) {
+    if (durationMs != null && durationMs > 0) cachedDurationMs = durationMs;
+    if (bitrateKbps != null && bitrateKbps > 0) cachedBitrateKbps = bitrateKbps;
+    if (sampleRate != null && sampleRate > 0) cachedSampleRate = sampleRate;
+    if (channels != null && channels > 0) cachedChannels = channels;
+    if (bitDepth != null && bitDepth > 0) cachedBitDepth = bitDepth;
+    if (codec != null && codec.isNotEmpty) cachedCodec = codec;
   }
 
   /// 丢掉缓存（标签写入 / 外部改动之后必须调用）。
@@ -126,6 +164,10 @@ class VFile {
     cachedLyricsOversize = false;
     cachedDurationMs = 0;
     cachedBitrateKbps = 0;
+    cachedSampleRate = 0;
+    cachedChannels = 0;
+    cachedBitDepth = 0;
+    cachedCodec = '';
   }
 
   /// 相对根 docId 的路径片段（不含根目录名），用 / 分隔。
@@ -168,6 +210,10 @@ class VFile {
     v.cachedLyricsOversize = cachedLyricsOversize;
     v.cachedDurationMs = cachedDurationMs;
     v.cachedBitrateKbps = cachedBitrateKbps;
+    v.cachedSampleRate = cachedSampleRate;
+    v.cachedChannels = cachedChannels;
+    v.cachedBitDepth = cachedBitDepth;
+    v.cachedCodec = cachedCodec;
     return v;
   }
 

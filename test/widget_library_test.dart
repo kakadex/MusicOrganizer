@@ -223,8 +223,9 @@ void main() {
 
     expect(find.textContaining('已选'), findsOneWidget);
     expect(find.text('全选'), findsOneWidget);
-    // 批量补标签已收进「更多」，底部不再有独立按钮
-    expect(find.text('更多'), findsOneWidget);
+    // 批量动作收进底栏这个面板。0.3.30 起文案从「更多」改为「批量操作」：
+    // 用户反馈安卓端「没看到对应的选项」，含糊的「更多」不指向批量功能。
+    expect(find.text('批量操作'), findsOneWidget);
     expect(find.text('匹配标签'), findsNothing);
   });
 
@@ -447,7 +448,7 @@ void main() {
       // 这里只验证「详情没弹出来」= 双击语义生效。
     });
 
-    testWidgets('右键行 = 弹上下文菜单（0.3.19 扩到 10 项，分三组）',
+    testWidgets('右键行 = 弹上下文菜单（0.3.29 扩到 12 项，分四组）',
         (WidgetTester tester) async {
       final Repo repo = Repo.instance;
       repo.resetForTest();
@@ -461,8 +462,10 @@ void main() {
       await gesture.up();
       await tester.pumpAndSettle();
 
-      // 0.3.19：菜单扩到 10 项。注意带「…」的项与详情面板里的按钮文案
-      // （「编辑标签」无省略号）不同，这里必须按菜单的真实文案断言。
+      // 0.3.19 起 10 项三组；0.3.29 新增「读取音频参数」「转换为 MP3」，
+      // 独立成第四组（放在批量操作与选择/删除之间）。
+      // 注意带「…」的项与详情面板里的按钮文案（「编辑标签」无省略号）不同，
+      // 这里必须按菜单的真实文案断言。
       expect(find.text('播放'), findsOneWidget);
       expect(find.text('查看详情'), findsOneWidget);
       expect(find.text('在资源管理器中显示'), findsOneWidget,
@@ -474,12 +477,17 @@ void main() {
       expect(find.text('批量补标签…'), findsOneWidget);
       expect(find.text('批量补封面…'), findsOneWidget);
       expect(find.text('批量补歌词…'), findsOneWidget);
+      // 0.3.29 新增两项：音频参数补全 + 本地格式转换
+      expect(find.text('读取音频参数…'), findsOneWidget,
+          reason: '0.3.29 新增：FFprobe 补音频参数');
+      expect(find.text('转换为 MP3…'), findsOneWidget,
+          reason: '0.3.29 新增：本地格式转换');
       expect(find.text('加入多选'), findsOneWidget);
       expect(find.text('删除文件…'), findsOneWidget);
 
-      // 分组用的两条分隔线：三组之间各一条
-      expect(find.byType(PopupMenuDivider), findsNWidgets(2),
-          reason: '三组菜单之间应有 2 条分隔线');
+      // 分组用的分隔线：四组之间应有 3 条
+      expect(find.byType(PopupMenuDivider), findsNWidgets(3),
+          reason: '四组菜单之间应有 3 条分隔线');
 
       // 选「查看详情」应正常弹出详情（面板里的「编辑标签」按钮出现）
       await tester.tap(find.text('查看详情'));
@@ -688,7 +696,7 @@ void main() {
     expect(find.text('音乐库'), findsOneWidget, reason: '页面还在，没被退出应用');
   });
 
-  testWidgets('多选菜单里有批量改标签 / 改名 / 歌词工具 / 删除全部封面标签歌词 / 删除',
+  testWidgets('多选菜单里有读取音频参数 / 转 MP3 / 批量改标签 / 改名 / 歌词工具 / 删除',
       (WidgetTester tester) async {
     final Repo repo = Repo.instance;
     repo.resetForTest();
@@ -697,9 +705,14 @@ void main() {
 
     await tester.longPress(find.text('示例歌名'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('更多'));
+    await tester.tap(find.text('批量操作'));
     await tester.pumpAndSettle();
 
+    // 0.3.30 新增：这两个是用户反馈「安卓端没看到选项」后补进批量面板的
+    expect(find.text('读取音频参数'), findsOneWidget,
+        reason: '0.3.30 新增：批量补音频参数');
+    expect(find.text('转换为 MP3'), findsOneWidget,
+        reason: '0.3.30 新增：批量格式转换');
     expect(find.text('批量补标签'), findsOneWidget);
     // 菜单项变多了：按视觉顺序逐项滚到可见再断言（一次滚到底会把上面的顶出去）
     final Finder scrollable = find.byType(Scrollable).last;
@@ -714,5 +727,112 @@ void main() {
       await tester.scrollUntilVisible(find.text(item), 80, scrollable: scrollable);
       expect(find.text(item), findsOneWidget);
     }
+  });
+
+  // ------------------------------------------------------------------
+  // 手机端（安卓）：没有右键菜单，长按必须承担同样的角色。
+  //
+  // 背景（2026-12-09 用户反馈）：安卓端「没看到对应的选项」——
+  // 因为这两个新功能只挂在桌面右键菜单里，而手机端长按只会进多选态，
+  // 还要再点底栏「更多」才找得到，路径太深。
+  // ------------------------------------------------------------------
+  group('手机端长按 = 单首操作面板', () {
+    testWidgets('长按弹面板，含读取音频参数 / 转换为 MP3 / 加入多选',
+        (WidgetTester tester) async {
+      // 测试宿主是桌面，用测试钩子切到「手机端」分支
+      Repo.isDesktopOverride = false;
+      addTearDown(() => Repo.isDesktopOverride = null);
+
+      final Repo repo = Repo.instance;
+      repo.resetForTest();
+      seed(repo);
+      await pumpPage(tester);
+
+      await tester.longPress(find.text('示例歌名'));
+      await tester.pumpAndSettle();
+
+      // 关键断言：这两个功能在手机端必须能直接看到
+      expect(find.text('读取音频参数'), findsOneWidget,
+          reason: '手机端长按面板必须能到达「读取音频参数」');
+      expect(find.text('转换为 MP3'), findsOneWidget,
+          reason: '手机端长按面板必须能到达「转换为 MP3」');
+      // 也要能进多选（保留原来的批量入口）
+      expect(find.text('加入多选'), findsOneWidget,
+          reason: '保留进入多选的路径');
+      expect(find.text('播放'), findsOneWidget);
+      expect(find.text('查看详情'), findsOneWidget);
+    });
+
+    testWidgets('点「加入多选」才进多选态（不再长按直接进）',
+        (WidgetTester tester) async {
+      Repo.isDesktopOverride = false;
+      addTearDown(() => Repo.isDesktopOverride = null);
+
+      final Repo repo = Repo.instance;
+      repo.resetForTest();
+      seed(repo);
+      await pumpPage(tester);
+
+      await tester.longPress(find.text('示例歌名'));
+      await tester.pumpAndSettle();
+
+      // 长按后还没进多选：底部不该出现「已选 N」
+      expect(find.textContaining('已选'), findsNothing,
+          reason: '长按应先弹面板，不是直接进多选');
+
+      await tester.tap(find.text('加入多选'));
+      await tester.pumpAndSettle();
+
+      // 点了之后才进多选
+      expect(find.textContaining('已选'), findsOneWidget);
+      expect(find.text('批量操作'), findsOneWidget,
+          reason: '多选态底栏的批量入口');
+    });
+  });
+
+  // ------------------------------------------------------------------
+  // 桌面端：右键已多选的行 → 菜单文案要标明作用于整批。
+  //
+  // 背景（2026-12-09 用户反馈「不能批量转换」）：早先右键永远只处理单首，
+  // 选了 20 首再右键还是只转 1 首。现在按资源管理器语义：
+  // 右键选中的一项 = 对整批操作；文案里要写出数量，让人知道会处理几首。
+  // ------------------------------------------------------------------
+  testWidgets('右键已多选的行 → 菜单文案标出「选中的 N 首」',
+      (WidgetTester tester) async {
+    final Repo repo = Repo.instance;
+    repo.resetForTest();
+    seed(repo);
+    await pumpPage(tester);
+
+    // 用长按进多选（桌面端长按 = 进多选态），再点第二行加选。
+    //
+    // 为什么不用 Ctrl+单击：桌面端单击只走 `_selectOnly`（移动光标 + 单选），
+    // **不置 `_selectMode`**，所以不会出现底部多选条（见 `_onRowTapDesktop`
+    // 的注释）。用 Ctrl+单击建多选前提不成立，会让后面的断言误报。
+    await tester.longPress(find.text('示例歌名'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('已选'), findsOneWidget,
+        reason: '长按后应进入多选态');
+
+    // 多选态下单击第二行 = 加选（`onPhoneTap` 在 selectMode 里走 _toggleSelect）
+    await tester.tap(find.text('另一首'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('已选 2'), findsOneWidget,
+        reason: '应选中 2 行，实际选中数不符说明测试前提没建立');
+
+    // 右键其中一行（用第二行的位置）
+    final Offset p2 = tester.getCenter(find.text('另一首'));
+    final TestGesture g = await tester.startGesture(p2,
+        kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
+    await tester.pump();
+    await g.up();
+    await tester.pumpAndSettle();
+
+    // 文案必须标出数量——否则用户不知道会处理几首
+    expect(find.textContaining('选中的 2 首'), findsWidgets,
+        reason: '多选后右键，批量项文案应写明作用于 2 首');
+    // 这两项必须在（用户报「不能批量」的核心）
+    expect(find.textContaining('读取音频参数'), findsOneWidget);
+    expect(find.textContaining('转换为 MP3'), findsOneWidget);
   });
 }

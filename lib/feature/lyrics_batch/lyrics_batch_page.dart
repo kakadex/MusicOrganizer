@@ -425,7 +425,13 @@ class _LyricsBatchPageState extends State<LyricsBatchPage> {
           lyrics: row.file.cachedHasLyrics ||
               tags.get(Tags.lyrics).trim().isNotEmpty,
           durationMs: row.file.cachedDurationMs,
-          bitrateKbps: row.file.cachedBitrateKbps);
+          bitrateKbps: row.file.cachedBitrateKbps,
+          // 2026-12-10 修 H-5：这四个也要透传，否则写歌词会把
+          // 「读取音频参数」补好的采样率/声道/位深/编码清空。
+          sampleRate: row.file.cachedSampleRate,
+          channels: row.file.cachedChannels,
+          bitDepth: row.file.cachedBitDepth,
+          codec: row.file.cachedCodec);
       final Query q = LocalQuery.forFile(row.file, tags);
       final lq = LocalQuery.lyric(q, album: tags.get('album'));
       final LyricAggregateResult agg =

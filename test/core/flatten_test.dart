@@ -144,6 +144,10 @@ class _FakeStore implements FileStore {
   final Map<String, String> files = <String, String>{};
   final Set<String> dirs = <String>{};
 
+  // 假桩：docId 不是真实路径
+  @override
+  bool get docIdIsLocalPath => false;
+
   @override
   Future<T> runInteractive<T>(Future<T> Function() action) => action();
 

@@ -914,6 +914,20 @@ class Repo extends ChangeNotifier {
         file: f,
       );
       if (f.metaCached()) e.applyTags(f.cachedTags, f.cachedHasCover);
+      // 2026-12-10 修 H-7：冷启动重建索引时必须把音频技术参数也带进 Entry。
+      //
+      // 不带会死锁：表格读的是 Entry.sampleRate，Entry 是 0 → 显示「—」；
+      // 用户点「读取音频参数」→ AudioMetaService 看到 VFile 里已有值
+      // （skipExisting）→ 全部跳过 → Entry 仍是 0 → 再点还是跳过。
+      // 只有删缓存重扫才能恢复。
+      e.applyAudioMeta(
+        durationMs: f.cachedDurationMs,
+        bitrateKbps: f.cachedBitrateKbps,
+        sampleRate: f.cachedSampleRate,
+        channels: f.cachedChannels,
+        bitDepth: f.cachedBitDepth,
+        codec: f.cachedCodec,
+      );
       index.add(e);
     }
   }
@@ -988,7 +1002,16 @@ class Repo extends ChangeNotifier {
           final Tags tags = Tags.fromMap(r.tags);
           f.cacheMeta(tags,
               cover: r.cover != null && r.cover!.isNotEmpty,
-              lyrics: tags.get(Tags.lyrics).trim().isNotEmpty);
+              lyrics: tags.get(Tags.lyrics).trim().isNotEmpty,
+              // 2026-12-10 修 H-5：cacheMeta 的可选参数「不传即清零」，
+              // 这里漏传会让「读取音频参数」补好的采样率/声道/位深/编码
+              // 在每次重扫后被清空。把旧值透传进去。
+              durationMs: f.cachedDurationMs,
+              bitrateKbps: f.cachedBitrateKbps,
+              sampleRate: f.cachedSampleRate,
+              channels: f.cachedChannels,
+              bitDepth: f.cachedBitDepth,
+              codec: f.cachedCodec);
           // 0.2.92：封面字节这里**本来就已经读出来了**，以前只拿它算一个布尔
           // （有没有封面）就把字节扔掉，之后列表要封面又得再读一遍 256KB 头、
           // 再解码一遍——920 首就是 920 次重复读盘。现在趁热缩成小图落盘，
@@ -1009,6 +1032,15 @@ class Repo extends ChangeNotifier {
             ));
           }
           index.find(f.docId)?.applyTags(tags, f.cachedHasCover);
+          // 2026-12-10 修 H-7：同上，索引项要同步带音频参数
+          index.find(f.docId)?.applyAudioMeta(
+            durationMs: f.cachedDurationMs,
+            bitrateKbps: f.cachedBitrateKbps,
+            sampleRate: f.cachedSampleRate,
+            channels: f.cachedChannels,
+            bitDepth: f.cachedBitDepth,
+            codec: f.cachedCodec,
+          );
           done++;
           final int now = DateTime.now().millisecondsSinceEpoch;
           if (done % 300 == 0 || now - lastSaveAtMs >= 2000) {

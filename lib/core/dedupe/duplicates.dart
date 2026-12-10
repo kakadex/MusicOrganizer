@@ -15,6 +15,7 @@ library;
 
 import 'dart:math' as math;
 
+import '../log/log.dart';
 import '../match/text_util.dart';
 import '../model/duplicate_group.dart';
 import '../model/vfile.dart';
@@ -314,16 +315,45 @@ abstract final class Duplicates {
       final DuplicateGroup g = needFingerprint[i];
       onFingerprintProgress?.call(i, needFingerprint.length);
       try {
-        final double? sim = await fingerprint!(g.files[0].file, g.files[1].file);
-        if (sim != null && sim >= fingerprintThreshold) {
-          // 指纹确认是同一录音：改判为「内容一致」，并取消「疑似」
+        // 2026-12-10 修 H-6：原来只比对 files[0] 与 files[1]。
+        //
+        // 一组可能有 3 个及以上文件（「歌名(1).mp3」/「歌名(2).mp3」/
+        // 「歌名(3).mp3」）。只看前两个就下结论 → 第 3 个哪怕完全是另一首
+        // （翻唱 / 现场 / 剪辑版），整组也被判成「内容一致」并搬进「重复」区，
+        // 还会按 recommendRemove 自动勾选待删 —— 确认删除后不可逆。
+        //
+        // 现在改成两两全比：任意一对低于阈值就维持 contentDiff，不整组放行。
+        // 代价是 n 个文件多跑 C(n,2) 次指纹（组一般只有两三个，可接受）。
+        double? minSim;
+        bool anyFailed = false;
+        for (int a = 0; a < g.files.length && !anyFailed; a++) {
+          for (int b = a + 1; b < g.files.length; b++) {
+            final double? sim = await fingerprint!(g.files[a].file, g.files[b].file);
+            if (sim == null) {
+              // 有一个解不出来就不能给整组盖章
+              anyFailed = true;
+              break;
+            }
+            if (minSim == null || sim < minSim) minSim = sim;
+            if (sim < fingerprintThreshold) {
+              // 已确认这一对不是同一录音，整组维持 contentDiff
+              anyFailed = true;
+              break;
+            }
+          }
+        }
+        if (!anyFailed && minSim != null && minSim >= fingerprintThreshold) {
+          // 所有两两组合都确认是同一录音：改判「内容一致」，取消「疑似」
           g.content = DuplicateGroup.contentSame;
           g.suspect = false;
-          g.fingerprintScore = sim;
+          g.fingerprintScore = minSim;
         }
-        // sim == null（解码失败）或低于阈值：维持 contentDiff
-      } catch (_) {
-        // 兜底失败不影响主流程，维持 contentDiff
+        // 有任一对低于阈值 / 解码失败：维持 contentDiff
+      } catch (e) {
+        // 2026-12-10 修 M-1：原来 catch (_) 完全吞掉，全失败时用户只看到
+        // 「0 组确认」，无法区分「真的都不同」和「整批都崩了」。
+        // 只记序号与异常类型，不记文件名/路径（符合 Log.sanitize 口径）。
+        Log.warn('[Duplicates] 指纹复核第 ${i + 1} 组失败：${e.runtimeType}');
       }
     }
     onFingerprintProgress?.call(needFingerprint.length, needFingerprint.length);

@@ -16,6 +16,10 @@ class MemoryFileStore implements FileStore {
   final Map<String, List<VFile>> kids = <String, List<VFile>>{};
   final Map<String, Uint8List> bytes = <String, Uint8List>{};
 
+  // 内存桩：docId 不是真实路径（模拟需要复制副本的情形）
+  @override
+  bool get docIdIsLocalPath => false;
+
   @override
   Future<T> runInteractive<T>(Future<T> Function() action) => action();
 
