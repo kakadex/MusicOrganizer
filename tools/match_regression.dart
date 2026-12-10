@@ -13,7 +13,7 @@
 ///
 /// 用法：
 /// ```bash
-/// dart run tools/match_regression.dart --dir D:/MP3X2026
+/// dart run tools/match_regression.dart --dir <曲库目录>
 /// ```
 ///
 /// 隐私：只输出数量与分数，不输出任何文件名 / 路径 / 歌名。

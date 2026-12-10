@@ -9,7 +9,7 @@
 ///
 /// 用法：
 /// ```bash
-/// dart run tools/p1_probe.dart --dir D:/MP3X2026
+/// dart run tools/p1_probe.dart --dir <曲库目录>
 /// ```
 ///
 /// 隐私：只输出序号 / 长度 / 分数，不输出文件名与路径。

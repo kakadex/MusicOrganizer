@@ -93,18 +93,38 @@ void main() {
 
       // 安装包体积必须与真实文件一致：写错会让「下载完成后校验」直接判失败。
       // 历史事故：v0.3.24 曾把 zip_size 手填错 887 字节（见交接文档）。
+      //
+      // ## 为什么要显式 skip，而不是 if (exists) 包着断言
+      //
+      // 2026-12-10 审查发现：原来写成 `if (apk.existsSync()) { expect(...) }`，
+      // 文件不存在时**整块断言被跳过、测试仍然绿**。而 `.gitignore` 是
+      // `/dist/*` + `!dist/latest.txt`，所以 CI 干净检出时 `dist/` 里
+      // 只有 latest.txt —— 这条断言在 CI 上**从未执行过一次**。
+      //
+      // 更糟的是两种绿的原因不同：本地绿是因为产物还在、CI 绿是因为跳过了。
+      // 这叫结构性假绿：一条专门用来拦住「清单写错字节数」的测试，
+      // 在最需要它的环境里始终空转。
+      //
+      // 现在改成：产物缺失时用 markTestSkipped 显式标出（flutter test 会打
+      // 「~N: All tests skipped」，跳过数量是可见的），产物存在时才断言。
+      // 这样「跳过」与「通过」在输出里能区分开，不会再混淆。
       final File apk = File('dist/${r!.apkName}');
-      if (apk.existsSync()) {
-        expect(apk.lengthSync(), r.apkSize,
-            reason: '清单 size=${r.apkSize}，而 ${r.apkName} 实际 '
-                '${apk.lengthSync()} 字节');
-      }
       final File zip = File('dist/${r.zipName}');
-      if (zip.existsSync()) {
-        expect(zip.lengthSync(), r.zipSize,
-            reason: '清单 zip_size=${r.zipSize}，而 ${r.zipName} 实际 '
-                '${zip.lengthSync()} 字节');
+      if (!apk.existsSync() || !zip.existsSync()) {
+        markTestSkipped(
+          'dist/ 里没有安装包产物（${r.apkName} / ${r.zipName}），'
+          '本条无法校验字节数。发版前请先在本地跑一遍——'
+          '这条断言只有在 dist/ 放了真实产物时才有意义。',
+        );
+        return;
       }
+
+      expect(apk.lengthSync(), r.apkSize,
+          reason: '清单 size=${r.apkSize}，而 ${r.apkName} 实际 '
+              '${apk.lengthSync()} 字节');
+      expect(zip.lengthSync(), r.zipSize,
+          reason: '清单 zip_size=${r.zipSize}，而 ${r.zipName} 实际 '
+              '${zip.lengthSync()} 字节');
     });
   });
 }
