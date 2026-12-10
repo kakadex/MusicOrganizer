@@ -644,7 +644,8 @@ class _LibraryPageState extends State<LibraryPage> {
     return a.compareTo(b);
   }
 
-  void _toggleSelect(Entry e) {    setState(() {
+  void _toggleSelect(Entry e) {
+    setState(() {
       if (!_selected.add(e.docId)) _selected.remove(e.docId);
       if (_selected.isEmpty) _selectMode = false;
     });
@@ -3192,7 +3193,8 @@ class _CoverRowState extends State<_CoverRow> {
   }
 
   /// 字节数 → 人读的大小（与资源管理器口径接近）。
-  static String _fmtSize(int bytes) {    if (bytes <= 0) return '—';
+  static String _fmtSize(int bytes) {
+    if (bytes <= 0) return '—';
     if (bytes < 1024) return '$bytes B';
     final double kb = bytes / 1024;
     if (kb < 1024) return '${kb.toStringAsFixed(0)} KB';
