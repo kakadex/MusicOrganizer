@@ -3039,36 +3039,48 @@ class _CoverRowState extends State<_CoverRow> {
     // 参数行：只在真的读到参数时才显示（避免一屏「—」）
     final String params = _fmtAudioParams(e);
     if (line1.isEmpty && params.isEmpty && !e.hasLyrics) return null;
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: <Widget>[
-        if (line1.isNotEmpty)
-          Text(
-            line1.join(' · '),
-            style: TextStyle(
-                fontSize: widget.compact ? 10 : MoKit.fsCaption,
-                color: dim),
-          ),
-        if (params.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Text(
-              params,
+    return ConstrainedBox(
+      // 2026-12-10：限宽避免窄屏上把标题挤没。
+      // 手机屏宽 360dp 时，右侧信息最多占 96dp（约 1/4），标题仍有 ≥180dp。
+      // 超出用 ellipsis 截断，不换行（换行会让行高不一致）。
+      constraints: const BoxConstraints(maxWidth: 96),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: <Widget>[
+          if (line1.isNotEmpty)
+            Text(
+              line1.join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.right,
               style: TextStyle(
-                  fontSize: widget.compact ? 9 : MoKit.fsCaption - 1,
+                  fontSize: widget.compact ? 10 : MoKit.fsCaption,
                   color: dim),
             ),
-          ),
-        if (e.hasLyrics)
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Text('词',
+          if (params.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                params,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.right,
                 style: TextStyle(
-                    fontSize: widget.compact ? 10 : MoKit.fsCaption,
-                    color: dim)),
-          ),
-      ],
+                    fontSize: widget.compact ? 9 : MoKit.fsCaption - 1,
+                    color: dim),
+              ),
+            ),
+          if (e.hasLyrics)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text('词',
+                  style: TextStyle(
+                      fontSize: widget.compact ? 10 : MoKit.fsCaption,
+                      color: dim)),
+            ),
+        ],
+      ),
     );
   }
 
