@@ -953,7 +953,28 @@ class _LibraryPageState extends State<LibraryPage> {
         },
       );
       if (!mounted) return;
-      moSnack(context, r.summary());
+      // 2026-12-10 修「点了开始转换什么也不发生」：原来只弹 `r.summary()`
+      // （「转换成功 3 首」这种计数）。一旦全部失败，用户拿不到任何原因
+      // ——真机上这就是「没反应」。现在失败时把**第一条具体原因**带出来。
+      final String brief = r.summary();
+      String? firstErr;
+      for (final ConvertResult x in r.items) {
+        if (!x.ok && !x.skipped && x.error.isNotEmpty) {
+          firstErr = x.error;
+          break;
+        }
+      }
+      moSnack(
+        context,
+        firstErr == null ? brief : '$brief｜$firstErr',
+      );
+      // 失败也要记一行日志，便于用户导出日志时定位。
+      //
+      // 隐私：只记数量与错误原因，**不记文件名与路径**（错误串里只有返回码和
+      // FFmpeg 输出的尾部，_tail 已截断到 200 字）。
+      if (r.failed > 0) {
+        Log.warn('[Convert] 失败 ${r.failed} 首，首个原因：${firstErr ?? '未记录'}');
+      }
       // 产物是新文件，要让扫描把它们收进来
       if (r.ok > 0) await _scan();
     } finally {
