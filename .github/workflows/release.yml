@@ -69,16 +69,24 @@ jobs:
           } > android/key.properties
           echo "release keystore configured"
 
+      # 2026-12-11：**去掉 `--split-per-abi`**。
+      #
+      # 用户要求「从现在开始，只支持 64 位版本」，构建侧已在
+      # `android/app/build.gradle.kts` 把 abiFilters 固定为 arm64-v8a。
+      # 但 `--split-per-abi` 会**覆盖** abiFilters 按 ABI 分拆，产出
+      # 三个包（含 32 位 armeabi-v7a）——CI 就会绕过这条限制。
+      #
+      # 不加这个参数时产出的就是单个 `app-release.apk`（内含只有
+      # arm64-v8a，约 39.7 MB）。
       - name: Build APK
-        run: flutter build apk --release --split-per-abi
+        run: flutter build apk --release
 
-      - name: Collect APKs
+      - name: Collect APK
         run: |
           mkdir -p out
-          for f in build/app/outputs/flutter-apk/app-*-release.apk; do
-            abi=$(basename "$f" | sed 's/^app-//; s/-release\.apk$//')
-            cp "$f" "out/musicorganizer-${abi}.apk"
-          done
+          # 单包产物：带 ABI 标识重命名，文件名里能一眼看出是 arm64
+          cp build/app/outputs/flutter-apk/app-release.apk \
+             out/musicorganizer-arm64-v8a.apk
           ls -l out
 
       - uses: actions/upload-artifact@v4

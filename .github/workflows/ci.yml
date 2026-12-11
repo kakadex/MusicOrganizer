@@ -56,11 +56,17 @@ jobs:
       - name: Test
         run: flutter test
 
-      - name: Build APK (release, split per ABI)
+      - name: Build APK (release, arm64 only)
         # CI 环境没有 key.properties，正式签名闸会让 release 构建直接失败。
         # CI 产物不用于发布（发版走本地构建 + 两端 API 上传），这里只为验证
         # 「能编过」，所以显式允许 debug 签名。
-        run: flutter build apk --split-per-abi --release -PallowDebugSign=true
+        #
+        # 2026-12-11：**去掉 `--split-per-abi`**。用户要求「从现在开始，
+        # 只支持 64 位版本」，构建侧已在 build.gradle.kts 固定 abiFilters
+        # = arm64-v8a；而 `--split-per-abi` 会覆盖它按 ABI 分拆、又产出
+        # 32 位包。CI 与发版必须同口径，否则「CI 绿了」不代表发出去的包
+        # 也符合要求。
+        run: flutter build apk --release -PallowDebugSign=true
 
   # 安卓侧 Kotlin 单元测试（2026-12-06 新增）。
   #
