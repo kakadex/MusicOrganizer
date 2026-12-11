@@ -10,15 +10,30 @@ import 'package:integration_test/integration_test.dart';
 ///
 /// 必须在桌面 App 环境跑：
 /// ```powershell
+/// $env:MO_TEST_LIBRARY = '<你的曲库目录>'
 /// flutter test integration_test/ffprobe_bench_test.dart -d windows
 /// ```
 ///
 /// 隐私：只打印序号、耗时、参数值，不打印文件名与路径。
+///
+/// ## 2026-12-11 修（隐私）：曲库路径不再写死在源码里
+///
+/// 原来这里硬编码了一个**开发机上的真实曲库目录**，会随源码一起推到
+/// GitHub / Gitee 公开，违反「对外材料不得含用户曲库路径」的最高规则。
+/// 交接文档把这条记为「H-2 已修」，但当时只改了 `tools/` 下的两个探针，
+/// `integration_test/` 里的 4 处漏了。
+///
+/// 现在改为从环境变量 `MO_TEST_LIBRARY` 读：不设就跳过，行为与原来
+/// 「目录不存在则跳过」完全一致。
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('FFprobe 单文件耗时（真实曲库 10 首）', (WidgetTester tester) async {
-    const String lib = r'D:\MP3X2026';
+    final String lib = Platform.environment['MO_TEST_LIBRARY'] ?? '';
+    if (lib.isEmpty) {
+      print('未设置 MO_TEST_LIBRARY，跳过（不打印任何路径）');
+      return;
+    }
     final Directory root = Directory(lib);
     if (!root.existsSync()) {
       print('曲库不存在，跳过');

@@ -278,7 +278,8 @@ class CoverPackStore {
 
   /// [docId] 是否落在任一 [`root/` 前缀] 之下。
   ///
-  /// 用「前缀必须带上分隔符」的写法，避免 `<根>/MP3` 误匹配 `<根>/MP3X2026`。
+  /// 用「前缀必须带上分隔符」的写法，避免 `<根>/MP3` 误匹配 `<根>/MP3OLD`
+  /// 这类只差后缀的兄弟目录。
   static bool _underAnyRoot(String docId, List<String> prefixes) {
     final String id = _normRoot(docId);
     for (final String p in prefixes) {

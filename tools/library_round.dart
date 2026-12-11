@@ -45,8 +45,8 @@ bool _isAudio(String path) {
 }
 
 Future<void> main(List<String> args) async {
-  // --dir 必填：以前默认写死开发机路径（C:/Android/test/MP3X2026），
-  // 该目录早已不存在，照默认跑只会得到「曲库不存在」。改成显式要求，
+  // --dir 必填：以前默认写死开发机上的曲库路径（已不存在的目录），
+  // 照默认跑只会得到「曲库不存在」。改成显式要求，
   // 也避免把某个人的目录结构硬编码进仓库。
   final String? dirArg = _arg(args, '--dir');
   if (dirArg == null || dirArg.isEmpty) {

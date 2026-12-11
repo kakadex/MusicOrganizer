@@ -43,7 +43,14 @@ void main() {
   testWidgets('① AudioProbe 读真实文件参数', (WidgetTester tester) async {
     print('');
     print('=== ① AudioProbe 读真实 MP3 ===');
-    const String lib = r'D:\MP3X2026';
+    // 2026-12-11 修（隐私）：曲库路径改从环境变量读，不再写死开发机路径。
+    // 原来这里硬编码了一个开发机上的真实曲库目录，会随源码推到
+    // GitHub / Gitee 公开。不设变量就跳过，行为与原来「目录不存在则跳过」一致。
+    final String lib = Platform.environment['MO_TEST_LIBRARY'] ?? '';
+    if (lib.isEmpty) {
+      print('  未设置 MO_TEST_LIBRARY，跳过（不打印任何路径）');
+      return;
+    }
     final Directory root = Directory(lib);
     if (!root.existsSync()) {
       print('  曲库不存在，跳过');
@@ -77,7 +84,12 @@ void main() {
       (WidgetTester tester) async {
     print('');
     print('=== ② 批量补参数 ===');
-    const String lib = r'D:\MP3X2026';
+    // 2026-12-11 修（隐私）：同 ①，曲库路径改从环境变量读
+    final String lib = Platform.environment['MO_TEST_LIBRARY'] ?? '';
+    if (lib.isEmpty) {
+      print('  未设置 MO_TEST_LIBRARY，跳过（不打印任何路径）');
+      return;
+    }
     final Directory root = Directory(lib);
     if (!root.existsSync()) {
       print('  曲库不存在，跳过');

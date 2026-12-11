@@ -33,8 +33,8 @@
 ///
 /// 1. **输出目录拿的是 SAF 文档 ID，不是文件路径**。
 ///    旧 `_dirOf(f)` 对 `f.docId` 做字符串截取，安卓上得到
-///    `primary:Music/test/大A好声音` —— FFmpeg 不认识 `primary:` 这种前缀，
-///    写不进去。
+///    `primary:Music/test/<曲库子目录>` 这种形态 —— FFmpeg 不认识
+///    `primary:` 这种前缀，写不进去。
 /// 2. **产物从来不写回曲库**。即使 FFmpeg 在某处转成功，代码里也没有任何一步
 ///    调用 `writeFromLocal`，产物只可能留在 app 私有临时目录，用户在文件管理器
 ///    里永远看不到。

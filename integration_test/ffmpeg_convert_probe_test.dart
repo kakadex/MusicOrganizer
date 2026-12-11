@@ -198,7 +198,15 @@ void main() {
     print('');
     print('=== ⑥ 真实 MP3 → MP3 重转（验证真实文件的编码参数）===');
     // 只在曲库存在时跑；不存在就明确跳过，不假装通过
-    const String lib = r'D:\MP3X2026';
+    //
+    // 2026-12-11 修（隐私）：曲库路径改从环境变量读。
+    // 原来这里硬编码了一个开发机上的真实曲库目录，会随源码推到
+    // GitHub / Gitee 公开。
+    final String lib = Platform.environment['MO_TEST_LIBRARY'] ?? '';
+    if (lib.isEmpty) {
+      print('  未设置 MO_TEST_LIBRARY，跳过（这条未验证，不打印任何路径）');
+      return;
+    }
     final Directory root = Directory(lib);
     if (!root.existsSync()) {
       print('  曲库不存在，跳过（这条未验证）');
