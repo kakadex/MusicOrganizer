@@ -58,12 +58,29 @@ class DesktopMenu {
 }
 
 /// 菜单项：普通项 / 分隔线 / 子菜单。
+///
+/// ## 三个「动态」能力（2026-12-11 加）
+///
+/// 1. [checked] / [checkedWhen] —— 单选组与勾选项的标记（视图菜单的
+///    「外观 3 选 1」「排序 11 选 1」都靠它表示当前选的是哪个）；
+/// 2. [enabledWhen] —— **每次渲染时求值**的启用条件。菜单项是否可点取决于
+///    「当前有没有选中一行」，而选中状态随时在变；用固定 bool 会在菜单
+///    构造的那一刻就定死，打开时永远停在旧状态；
+/// 3. [children] —— 子菜单。
+///
+/// **为什么用回调而不是让外壳重建菜单**：`MoShell` 构造 items 的时机与
+/// 用户打开菜单的时机不一致（前者在 build、后者在点击）。用回调求值，
+/// 打开那一刻拿到的就是最新状态，不用给菜单加一层监听。
 class DesktopMenuEntry {
   const DesktopMenuEntry.item({
     required this.label,
     this.shortcut,
     this.onPressed,
     this.enabled = true,
+    this.enabledWhen,
+    this.checked = false,
+    this.checkedWhen,
+    this.danger = false,
   })  : kind = DesktopEntryKind.item,
         children = const <DesktopMenuEntry>[];
 
@@ -73,22 +90,51 @@ class DesktopMenuEntry {
         shortcut = null,
         onPressed = null,
         enabled = false,
+        enabledWhen = null,
+        checked = false,
+        checkedWhen = null,
+        danger = false,
         children = const <DesktopMenuEntry>[];
 
   const DesktopMenuEntry.submenu({
     required this.label,
     required this.children,
     this.enabled = true,
+    this.enabledWhen,
   })  : kind = DesktopEntryKind.submenu,
         shortcut = null,
-        onPressed = null;
+        onPressed = null,
+        checked = false,
+        checkedWhen = null,
+        danger = false;
 
   final DesktopEntryKind kind;
   final String label;
   final String? shortcut;
   final VoidCallback? onPressed;
+
+  /// 静态启用开关（与 [enabledWhen] 是「与」关系）。
   final bool enabled;
+
+  /// 动态启用条件；null = 恒按 [enabled]。
+  final bool Function()? enabledWhen;
+
+  /// 静态勾选标记。
+  final bool checked;
+
+  /// 动态勾选条件；null = 恒按 [checked]。
+  final bool Function()? checkedWhen;
+
+  /// 是否是破坏性操作（红色显示，与右键菜单「删除文件…」同一口径）。
+  final bool danger;
+
   final List<DesktopMenuEntry> children;
+
+  /// 实际是否可点（静态与动态取「与」）。
+  bool get isEnabled => enabled && (enabledWhen?.call() ?? true);
+
+  /// 实际是否打勾。
+  bool get isChecked => checkedWhen?.call() ?? checked;
 }
 
 enum DesktopEntryKind { item, separator, submenu }
@@ -422,18 +468,33 @@ class _DesktopKeyHookState extends State<_DesktopKeyHook> {
 }
 
 /// 下拉面板（自绘，配色取自 FluentTheme）。
+///
+/// ## 子菜单怎么实现（2026-12-11）
+///
+/// 一级面板里遇到 [DesktopEntryKind.submenu] 的项时：
+/// - 鼠标悬停 / → 键 → 在**右侧再插一个 [OverlayEntry]**，内容是同一个
+///   [_MenuPanel]（递归），只是 [isSub] 为 true（不锁焦点、不画外层阴影）；
+/// - ← 键 / Esc → 先关子面板；子面板已关时 Esc 才关整个菜单。
+///
+/// **为什么不自己算坐标**：二级面板要贴着父项的右缘 + 该项的垂直位置。
+/// 用该项自己的 `GlobalKey` 取 RenderBox 换算，与一级面板取按钮位置的
+/// 做法完全一致（见 `_openMenu` 里的 `box.localToGlobal`）。
 class _MenuPanel extends StatefulWidget {
   const _MenuPanel({
     required this.focusNode,
     required this.entries,
     required this.onClose,
     required this.onSwitchMenu,
+    this.isSub = false,
   });
 
   final FocusNode focusNode;
   final List<DesktopMenuEntry> entries;
   final VoidCallback onClose;
   final void Function(int delta) onSwitchMenu;
+
+  /// 是否是二级面板：二级不 autofocus、不画外层圆角阴影叠层。
+  final bool isSub;
 
   @override
   State<_MenuPanel> createState() => _MenuPanelState();
@@ -443,10 +504,34 @@ class _MenuPanelState extends State<_MenuPanel> {
   /// 键盘高亮项（-1 = 无）。
   int _hot = -1;
 
+  /// 当前展开的子菜单对应的父项下标（-1 = 没展开）。
+  int _subOpen = -1;
+
+  /// 每个可展开子菜单的父项一个 key，用来算二级面板的位置。
+  final Map<int, GlobalKey> _itemKeys = <int, GlobalKey>{};
+
+  /// 二级面板（OverlayEntry）+ 它自己的焦点节点。
+  OverlayEntry? _subPanel;
+  FocusNode? _subFocus;
+
+  /// 是否已经 dispose：`dispose()` 期间 `mounted` 仍为 true，此时再 setState
+  /// 会抛 `setState() called after dispose()`，必须单独记一个标志。
+  bool _disposed = false;
+
   @override
   void initState() {
     super.initState();
     _hot = _firstSelectable();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _subPanel?.remove();
+    _subPanel = null;
+    _subFocus?.dispose();
+    _subFocus = null;
+    super.dispose();
   }
 
   int _firstSelectable() {
@@ -456,8 +541,20 @@ class _MenuPanelState extends State<_MenuPanel> {
     return -1;
   }
 
+  /// **必须用 [DesktopMenuEntry.isEnabled] 而不是 `e.enabled`**：
+  /// 动态条件（有没有当前行 / 有没有选中）在每次求值时才算得出真值。
   bool _selectable(DesktopMenuEntry e) =>
-      e.kind != DesktopEntryKind.separator && e.enabled;
+      e.kind != DesktopEntryKind.separator && e.isEnabled;
+
+  bool _hasSub(DesktopMenuEntry e) =>
+      e.kind == DesktopEntryKind.submenu && e.children.isNotEmpty;
+
+  GlobalKey _keyFor(int i) => _itemKeys.putIfAbsent(i, () => GlobalKey());
+
+  void _safeSetState(VoidCallback fn) {
+    if (_disposed || !mounted) return;
+    setState(fn);
+  }
 
   void _move(int delta) {
     if (widget.entries.isEmpty) return;
@@ -466,7 +563,14 @@ class _MenuPanelState extends State<_MenuPanel> {
       i = (i + delta) % widget.entries.length;
       if (i < 0) i += widget.entries.length;
       if (_selectable(widget.entries[i])) {
-        setState(() => _hot = i);
+        _safeSetState(() => _hot = i);
+        // 键盘移动到带子菜单的项时，自动展开它（Windows 行为）；
+        // 移到普通项时收起子面板。
+        if (_hasSub(widget.entries[i])) {
+          _openSub(i);
+        } else {
+          _removeSub();
+        }
         return;
       }
     }
@@ -476,76 +580,158 @@ class _MenuPanelState extends State<_MenuPanel> {
     if (_hot < 0 || _hot >= widget.entries.length) return;
     final DesktopMenuEntry e = widget.entries[_hot];
     if (!_selectable(e)) return;
+    // 子菜单项：回车/空格 = 展开（而不是触发一个不存在的动作）。
+    if (_hasSub(e)) {
+      _openSub(_hot);
+      return;
+    }
     e.onPressed?.call();
     widget.onClose();
+  }
+
+  // ---- 子菜单展开 / 收起 ----
+
+  void _openSub(int index) {
+    if (_disposed || index < 0 || index >= widget.entries.length) return;
+    final DesktopMenuEntry e = widget.entries[index];
+    if (!_hasSub(e)) return;
+    if (_subOpen == index && _subPanel != null) return; // 已展开，别重建
+    _removeSub();
+    final OverlayState? overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
+
+    final GlobalKey key = _keyFor(index);
+    // 只有一级面板才需要给二级面板一个焦点节点；二级面板本身不锁焦点。
+    final FocusNode subFocus = FocusNode(debugLabel: 'mo-menu-sub-$index');
+
+    final OverlayEntry entry = OverlayEntry(
+      builder: (BuildContext ctx) {
+        final RenderBox? box =
+            key.currentContext?.findRenderObject() as RenderBox?;
+        // 取不到时退回「一级面板左上角右下一点」，保证不会飘到 (0,0)。
+        final Offset origin =
+            box?.localToGlobal(Offset.zero) ?? const Offset(200, 40);
+        final double left = origin.dx + (box?.size.width ?? 210) - 4;
+        final double top = origin.dy - 4;
+        return Positioned(
+          left: left,
+          top: top,
+          child: _MenuPanel(
+            focusNode: subFocus,
+            entries: e.children,
+            onClose: widget.onClose,
+            onSwitchMenu: (_) {}, // 二级面板里左右键不切一级菜单
+            isSub: true,
+          ),
+        );
+      },
+    );
+    overlay.insert(entry);
+    _subPanel = entry;
+    _subFocus = subFocus;
+    _subOpen = index;
+    _safeSetState(() {});
+  }
+
+  void _removeSub() {
+    if (_subPanel == null && _subOpen == -1) return;
+    _subPanel?.remove();
+    _subPanel = null;
+    _subFocus?.dispose();
+    _subFocus = null;
+    _subOpen = -1;
+    _safeSetState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
     final f.FluentThemeData t = desktopFluentTheme(context);
+    final Widget panel = Material(
+      color: Colors.transparent,
+      child: Container(
+        constraints: const BoxConstraints(minWidth: 210, maxWidth: 380),
+        decoration: BoxDecoration(
+          color: t.menuColor,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: t.inactiveColor, width: 0.6),
+          boxShadow: widget.isSub
+              ? null
+              : <BoxShadow>[
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.28),
+                    blurRadius: 18,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+        ),
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            for (int i = 0; i < widget.entries.length; i++)
+              _row(widget.entries[i], i, t),
+          ],
+        ),
+      ),
+    );
+
+    // 二级面板不锁焦点：焦点留在父面板，方向键由父面板统一处理。
+    if (widget.isSub) return panel;
+
     return FocusScope(
       // 把焦点锁在面板内：不锁的话方向键会冒泡出去被曲库列表吃掉。
       child: Focus(
         focusNode: widget.focusNode,
         autofocus: true,
         onKeyEvent: (FocusNode node, KeyEvent e) {
-        if (e is! KeyDownEvent) return KeyEventResult.ignored;
-        final LogicalKeyboardKey k = e.logicalKey;
-        if (k == LogicalKeyboardKey.arrowDown) {
-          _move(1);
-          return KeyEventResult.handled;
-        }
-        if (k == LogicalKeyboardKey.arrowUp) {
-          _move(-1);
-          return KeyEventResult.handled;
-        }
-        if (k == LogicalKeyboardKey.arrowRight) {
-          widget.onSwitchMenu(1);
-          return KeyEventResult.handled;
-        }
-        if (k == LogicalKeyboardKey.arrowLeft) {
-          widget.onSwitchMenu(-1);
-          return KeyEventResult.handled;
-        }
-        if (k == LogicalKeyboardKey.enter ||
-            k == LogicalKeyboardKey.numpadEnter ||
-            k == LogicalKeyboardKey.space) {
-          _activate();
-          return KeyEventResult.handled;
-        }
-        if (k == LogicalKeyboardKey.escape) {
-          widget.onClose();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
+          if (e is! KeyDownEvent) return KeyEventResult.ignored;
+          final LogicalKeyboardKey k = e.logicalKey;
+          if (k == LogicalKeyboardKey.arrowDown) {
+            _move(1);
+            return KeyEventResult.handled;
+          }
+          if (k == LogicalKeyboardKey.arrowUp) {
+            _move(-1);
+            return KeyEventResult.handled;
+          }
+          // → 在带子菜单的项上 = 展开子菜单；否则切下一个一级菜单。
+          if (k == LogicalKeyboardKey.arrowRight) {
+            if (_hot >= 0 && _hasSub(widget.entries[_hot])) {
+              _openSub(_hot);
+            } else {
+              _removeSub();
+              widget.onSwitchMenu(1);
+            }
+            return KeyEventResult.handled;
+          }
+          // ← 子面板开着就只收子面板（Windows 行为：逐级退出）。
+          if (k == LogicalKeyboardKey.arrowLeft) {
+            if (_subPanel != null) {
+              _removeSub();
+            } else {
+              widget.onSwitchMenu(-1);
+            }
+            return KeyEventResult.handled;
+          }
+          if (k == LogicalKeyboardKey.enter ||
+              k == LogicalKeyboardKey.numpadEnter ||
+              k == LogicalKeyboardKey.space) {
+            _activate();
+            return KeyEventResult.handled;
+          }
+          if (k == LogicalKeyboardKey.escape) {
+            // 逐级退出：先关子菜单，再关整个菜单。
+            if (_subPanel != null) {
+              _removeSub();
+            } else {
+              widget.onClose();
+            }
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
         },
-        child: Material(
-          color: Colors.transparent,
-          child: Container(
-            constraints: const BoxConstraints(minWidth: 210, maxWidth: 380),
-            decoration: BoxDecoration(
-              color: t.menuColor,
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: t.inactiveColor, width: 0.6),
-              boxShadow: <BoxShadow>[
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.28),
-                  blurRadius: 18,
-                  offset: const Offset(0, 6),
-                ),
-              ],
-            ),
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                for (int i = 0; i < widget.entries.length; i++)
-                  _row(widget.entries[i], i, t),
-              ],
-            ),
-          ),
-        ),
+        child: panel,
       ),
     );
   }
@@ -558,13 +744,33 @@ class _MenuPanelState extends State<_MenuPanel> {
       );
     }
     final bool hot = _hot == i;
-    final bool dim = !e.enabled;
+    final bool dim = !e.isEnabled;
+    final bool checked = e.isChecked;
+    final bool sub = _hasSub(e);
+    final bool subOpen = sub && _subOpen == i;
     return MouseRegion(
       cursor: dim ? SystemMouseCursors.basic : SystemMouseCursors.click,
+      // 悬停即高亮 + 展开子菜单（Windows 资源管理器口径）；
+      // 悬停到普通项时收起别人的子菜单。
+      onEnter: dim
+          ? null
+          : (_) {
+              _safeSetState(() => _hot = i);
+              if (sub) {
+                _openSub(i);
+              } else {
+                _removeSub();
+              }
+            },
       child: GestureDetector(
+        key: _keyFor(i),
         behavior: HitTestBehavior.opaque,
         onTap: () {
           if (dim) return;
+          if (sub) {
+            _openSub(i);
+            return; // 子菜单项点击只展开，不关整个菜单
+          }
           e.onPressed?.call();
           widget.onClose();
         },
@@ -572,29 +778,47 @@ class _MenuPanelState extends State<_MenuPanel> {
           margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
           decoration: BoxDecoration(
-            color: hot ? t.accentColor.withValues(alpha: 0.22) : null,
+            color: (hot || subOpen) ? t.accentColor.withValues(alpha: 0.22) : null,
             borderRadius: BorderRadius.circular(4),
           ),
           child: Row(
             children: <Widget>[
+              // 勾选位：固定 18dp 宽，不打勾时也占位，保证所有项文字左对齐。
+              SizedBox(
+                width: 18,
+                child: checked
+                    ? Icon(Icons.check,
+                        size: 14,
+                        color: dim
+                            ? t.typography.caption?.color
+                            : t.accentColor)
+                    : null,
+              ),
               Expanded(
                 child: Text(
                   e.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 13,
                     color: dim
                         ? t.typography.caption?.color
-                        : t.typography.body?.color,
+                        // 破坏性项用 Windows 的破坏性红（与右键菜单
+                        // 「删除文件…」的 0xFFD13438 同一口径）
+                        : (e.danger ? const Color(0xFFD13438) : t.typography.body?.color),
                   ),
                 ),
               ),
               if (e.shortcut != null)
-                Text(
-                  e.shortcut!,
-                  style: TextStyle(
-                      fontSize: 11, color: t.typography.caption?.color),
+                Padding(
+                  padding: const EdgeInsets.only(left: 16),
+                  child: Text(
+                    e.shortcut!,
+                    style: TextStyle(
+                        fontSize: 11, color: t.typography.caption?.color),
+                  ),
                 ),
-              if (e.kind == DesktopEntryKind.submenu)
+              if (sub)
                 Padding(
                   padding: const EdgeInsets.only(left: 8),
                   child: Icon(Icons.chevron_right,

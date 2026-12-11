@@ -70,6 +70,120 @@ class LibraryPage extends StatefulWidget {
   /// 由 [LibraryPageStateGuard.setCommandHandler] 注入，参数是命令名。
   static void Function(String cmd)? onPlayerCommand;
 
+  /// 桌面菜单动作的挂载点（2026-12-11）。
+  ///
+  /// ## 为什么需要它
+  ///
+  /// 菜单栏在壳层（`shell.dart`）里构造，而「当前项 / 选中集」这套状态只在
+  /// 曲库页的 `_LibraryPageState` 里。菜单项要能作用到当前行，就必须有一条
+  /// 从壳层到页面的通道。
+  ///
+  /// 这与既有的 [onPlayerCommand] 是同一套做法（见 [LibraryPageStateGuard]）：
+  /// 页面在 `initState` 注入，`dispose` 时置空；壳层调静态方法，静态方法再
+  /// 转发。**不引入全局单例、不让壳层持有 State**，两边耦合最小。
+  ///
+  /// ## 每个回调的语义（菜单项的 `enabledWhen` 就按这张表判断）
+  ///
+  /// | 回调 | 作用对象 | 没有对象时 |
+  /// |---|---|---|
+  /// | [onEditCurrent] | 当前项 | 菜单项置灰 |
+  /// | [onPlayCurrent] | 当前项 | 置灰 |
+  /// | [onRevealCurrent] | 当前项 | 置灰 |
+  /// | [onCopyPathCurrent] | 当前项 | 置灰 |
+  /// | [onLyricsTool] | 当前项（工具只取第一首） | 置灰 |
+  /// | [onClassifyCurrent] | 当前项 | 置灰 |
+  /// | [onFillAudioMeta] | 选中集；没勾选就用当前筛选结果 | 曲库为空时置灰 |
+  /// | [onConvertMp3] | 同上 | 同上 |
+  /// | [onBatchTag] | 同上 | 同上 |
+  /// | [onBatchCover] | 同上 | 同上 |
+  /// | [onBatchLyrics] | 同上 | 同上 |
+  /// | [onBatchEdit] | 同上 | 同上 |
+  /// | [onConvertTagsZh] | 同上 | 同上 |
+  /// | [onClearAllTags] | 同上 | 同上 |
+  /// | [onRenameByTag] | 同上 | 同上 |
+  /// | [onDeleteSelected] | 同上 | 同上 |
+  static VoidCallback? onEditCurrent;
+  static VoidCallback? onPlayCurrent;
+  static VoidCallback? onRevealCurrent;
+  static VoidCallback? onCopyPathCurrent;
+  static VoidCallback? onLyricsTool;
+  static VoidCallback? onClassifyCurrent;
+  static VoidCallback? onFillAudioMeta;
+  static VoidCallback? onConvertMp3;
+  static VoidCallback? onBatchTag;
+  static VoidCallback? onBatchCover;
+  static VoidCallback? onBatchLyrics;
+  static VoidCallback? onBatchEdit;
+  static VoidCallback? onConvertTagsZh;
+  static VoidCallback? onClearAllTags;
+  static VoidCallback? onRenameByTag;
+
+  /// 文件名清理（清理规则 / 模板两种模式，与「按标签改名」是同一套流程的
+  /// 两个入口，菜单里分成两项是因为用户心智里它们不是一件事）。
+  static VoidCallback? onRenameFiles;
+  static VoidCallback? onDeleteSelected;
+
+  /// 全选当前筛选结果（编辑菜单「全选」用，与 Ctrl+A 同一套）。
+  static VoidCallback? onSelectAll;
+
+  /// 清除全部缓存记忆（工具 → 维护；作用域是**全库**，不是选中集）。
+  static VoidCallback? onClearMatchMemory;
+
+  /// 表格列定义（视图菜单「显示列」要列全部列，含已隐藏的）。
+  ///
+  /// **单一真源**：`_tableColumns` 引用它，菜单也引用它。两处各写一份迟早
+  /// 错位——列名改了菜单没改，或者顺序对不上导致勾错列。
+  static const List<MoTableColumn> desktopColumns = <MoTableColumn>[
+    MoTableColumn(key: 1, label: '标题', flex: 24, minWidth: 130),
+    MoTableColumn(key: 2, label: '歌手', flex: 14, minWidth: 72),
+    MoTableColumn(key: 3, label: '专辑', flex: 15, minWidth: 80),
+    MoTableColumn(
+        key: 7, label: '格式', flex: 7, minWidth: 46, align: TextAlign.center),
+    MoTableColumn(
+        key: 10, label: '时长', flex: 7, minWidth: 52, align: TextAlign.right),
+    MoTableColumn(
+        key: 8, label: '码率', flex: 8, minWidth: 58, align: TextAlign.right),
+    MoTableColumn(
+        key: 9, label: '采样率', flex: 8, minWidth: 60, align: TextAlign.right),
+    MoTableColumn(
+        key: 4, label: '大小', flex: 8, minWidth: 58, align: TextAlign.right),
+    MoTableColumn(
+        key: 5, label: '修改时间', flex: 9, minWidth: 82, align: TextAlign.right),
+  ];
+
+  /// 当前项是否存在（菜单项的 `enabledWhen` 用）。
+  static bool Function()? currentAvailable;
+
+  /// 当前是否有可处理的曲目（批量类菜单项的 `enabledWhen` 用）。
+  static bool Function()? batchAvailable;
+
+  /// 排序 / 筛选 / 列显隐 / 详情栏的读写通道（视图菜单用）。
+  ///
+  /// 这些状态都是曲库页私有的，菜单栏在壳层里够不到；用一对「读 getter +
+  /// 写回调」把它暴露出来。**读与写必须成对注入**，否则菜单里的勾选标记
+  /// 会与实际状态对不上（打勾错项比不打勾更糟）。
+  static int Function()? sortKeyOf;
+  static bool Function()? sortDescOf;
+  static void Function(int key)? onSortTo;
+  static int Function()? filterOf;
+  static void Function(int index)? onFilterTo;
+  static Set<int> Function()? hiddenColsOf;
+  static void Function(int key)? onToggleColumn;
+  static bool Function()? detailPanelOf;
+  static VoidCallback? onToggleDetailPanel;
+
+  /// 排序键的显示名（菜单与排序菜单共用一份，顺序即 [sortLabels] 的下标）。
+  ///
+  /// **必须与 `_sorts` 保持一致**：菜单里的序号直接当排序键用（见 `_sortBy`），
+  /// 两边一旦错位，点「歌手」会按「专辑」排。
+  static const List<String> sortLabels = <String>[
+    '文件名', '标题', '歌手', '专辑', '大小', '修改时间', '标签完整度', '格式',
+    '码率', '采样率', '时长',
+  ];
+
+  /// 筛选的显示名，顺序即 `_filter` 的下标。
+  static const List<String> filterLabels = <String>['全部', '无标签', '无封面', '无歌词'];
+
   @override
   State<LibraryPage> createState() => _LibraryPageState();
 }
@@ -84,11 +198,12 @@ class LibraryPageStateGuard {
 }
 
 class _LibraryPageState extends State<LibraryPage> {
-  static const List<String> _filters = <String>['全部', '无标签', '无封面', '无歌词'];
-  static const List<String> _sorts = <String>[
-    '文件名', '标题', '歌手', '专辑', '大小', '修改时间', '标签完整度', '格式',
-    '码率', '采样率', '时长',
-  ];
+  /// 筛选维度。**单一真源在 [LibraryPage.filterLabels]**（桌面菜单要用同一份，
+  /// 两处各写一遍迟早错位）。
+  List<String> get _filters => LibraryPage.filterLabels;
+
+  /// 排序维度。**单一真源在 [LibraryPage.sortLabels]**（同上）。
+  List<String> get _sorts => LibraryPage.sortLabels;
 
   final TextEditingController _search = TextEditingController();
   List<Entry> _shown = <Entry>[];
@@ -192,6 +307,8 @@ class _LibraryPageState extends State<LibraryPage> {
     _repoChanges.addListener(_onRepoChanged);
     // 通知栏「上一首/下一首」：按当前筛选结果选曲（0.2.96）
     LibraryPage.onPlayerCommand = _handlePlayerCommand;
+    // 桌面菜单：把「当前项 / 选中集」这条通道接到菜单栏（2026-12-11）
+    _wireDesktopMenu();
     // 播完自动连播（0.3.5）：播完接当前筛选列表的下一首，到尾就停
     MiniPlayer.onNextTrack = _autoNextTrack;
     WidgetsBinding.instance.addPostFrameCallback((_) => _autoScan());
@@ -284,8 +401,169 @@ class _LibraryPageState extends State<LibraryPage> {
     _scrollController.dispose();
     _search.dispose();
     LibraryPage.onPlayerCommand = null;
+    _unwireDesktopMenu();
     MiniPlayer.onNextTrack = null;
     super.dispose();
+  }
+
+  // ---- 桌面菜单挂载（2026-12-11） ----
+  //
+  // 每个回调都只是「取当前状态 → 调既有私有方法」，**不复制任何业务逻辑**。
+  // 菜单点「批量补标签」与右键点「批量补标签」走的是同一个 `_matchFiles`，
+  // 这样以后改一处不会出现两个入口行为不一致。
+
+  /// 批量类动作的作用对象：**有勾选就只处理勾中的，没勾选就处理当前筛选结果**
+  /// （与 `_matchSelected` 的口径完全一致，见 `library_page.dart` 里那段注释）。
+  List<VFile> _menuBatchFiles() {
+    final List<VFile> out = <VFile>[];
+    if (_selected.isEmpty) {
+      for (final Entry e in _shown) {
+        final VFile? f = e.file;
+        if (f != null) out.add(f);
+      }
+      return out;
+    }
+    for (final Entry row in _shown) {
+      final VFile? vf = row.file;
+      if (vf != null && _selected.contains(row.docId)) out.add(vf);
+    }
+    return out;
+  }
+
+  void _wireDesktopMenu() {
+    LibraryPage.currentAvailable = () => _currentEntry?.file != null;
+    LibraryPage.batchAvailable = () => _menuBatchFiles().isNotEmpty;
+
+    LibraryPage.onEditCurrent = () => unawaited(_openCurrent());
+    LibraryPage.onPlayCurrent = () => unawaited(_playCurrent());
+    LibraryPage.onRevealCurrent = () {
+      final Entry? e = _currentEntry;
+      if (e != null) unawaited(_revealEntry(e));
+    };
+    LibraryPage.onCopyPathCurrent = () {
+      final Entry? e = _currentEntry;
+      if (e != null) unawaited(_copyPath(e));
+    };
+    LibraryPage.onLyricsTool = () {
+      final List<VFile> files = _menuBatchFiles();
+      if (files.isNotEmpty) runLyricsTool(context, files);
+    };
+    LibraryPage.onClassifyCurrent = () {
+      final VFile? f = _currentEntry?.file;
+      if (f != null) unawaited(_classifyToArtist(f));
+    };
+    LibraryPage.onFillAudioMeta = () => unawaited(_fillAudioMeta(_menuBatchFiles()));
+    LibraryPage.onConvertMp3 = () => unawaited(_convertToMp3(_menuBatchFiles()));
+    LibraryPage.onBatchTag = () => unawaited(_matchFiles(_menuBatchFiles()));
+    LibraryPage.onBatchCover = () {
+      final List<VFile> files = _menuBatchFiles();
+      if (files.isNotEmpty) _push(CoversPage(files: files));
+    };
+    LibraryPage.onBatchLyrics = () {
+      final List<VFile> files = _menuBatchFiles();
+      if (files.isNotEmpty) _push(LyricsBatchPage(files: files));
+    };
+    LibraryPage.onBatchEdit = () => runBatchEdit(context, _menuBatchFiles());
+    LibraryPage.onConvertTagsZh =
+        () => runConvertTagsToSimplified(context, _menuBatchFiles());
+    LibraryPage.onClearAllTags = () => runClearAllTags(context, _menuBatchFiles());
+    LibraryPage.onRenameByTag = () => runRenameFlow(context, _menuBatchFiles());
+    LibraryPage.onRenameFiles = () => runRenameFlow(context, _menuBatchFiles());
+    LibraryPage.onDeleteSelected =
+        () => unawaited(_deleteSelected(_menuBatchFiles()));
+    LibraryPage.onSelectAll = _selectAll;
+    LibraryPage.onClearMatchMemory = () => unawaited(_clearMatchMemory());
+
+    // 视图菜单的读写通道
+    LibraryPage.sortKeyOf = () => _sort;
+    LibraryPage.sortDescOf = () => _desc;
+    LibraryPage.onSortTo = _sortByKey;
+    LibraryPage.filterOf = () => _filter;
+    LibraryPage.onFilterTo = _setFilterIndex;
+    LibraryPage.hiddenColsOf = () => Set<int>.of(_hiddenCols);
+    LibraryPage.onToggleColumn = _toggleColumnFromMenu;
+    LibraryPage.detailPanelOf = () => _showDetailPanel;
+    LibraryPage.onToggleDetailPanel = _toggleDetailPanel;
+  }
+
+  /// 菜单里点排序：与排序菜单、点列头走同一套状态与落盘（`sort_key`/`sort_desc`）。
+  void _sortByKey(int key) {
+    setState(() {
+      if (_sort == key) {
+        _desc = !_desc;
+      } else {
+        _sort = key;
+        _desc = false;
+      }
+    });
+    Repo.instance.setSetting('sort_key', _sort);
+    Repo.instance.setSetting('sort_desc', _desc);
+    _applyFilter();
+  }
+
+  /// 菜单里点筛选：与 chip 行走同一套状态与落盘（`filter`）。
+  void _setFilterIndex(int index) {
+    if (index < 0 || index >= LibraryPage.filterLabels.length) return;
+    setState(() => _filter = index);
+    Repo.instance.setSetting('filter', _filter);
+    _applyFilter();
+  }
+
+  /// 菜单里点「显示列」：与右键表头勾选走同一套（含「至少保留一列」约束）。
+  void _toggleColumnFromMenu(int key) {
+    if (_hiddenCols.contains(key)) {
+      setState(() => _hiddenCols.remove(key));
+    } else {
+      // 至少留一列：全隐藏后表头空白、用户没法再勾回来
+      if (_hiddenCols.length + 1 >= _tableColumns.length) return;
+      setState(() => _hiddenCols.add(key));
+    }
+    _persistColHidden();
+  }
+
+  void _persistColHidden() {
+    Repo.instance.setSetting('col_hidden', _hiddenCols.join(','));
+  }
+
+  /// 详情栏的开关（视图菜单可手动关；null = 按窗口宽度自动判断）。
+  bool? _detailPanelForced;
+
+  void _toggleDetailPanel() {
+    final bool now = _showDetailPanel;
+    setState(() => _detailPanelForced = !now);
+  }
+
+  void _unwireDesktopMenu() {
+    LibraryPage.currentAvailable = null;
+    LibraryPage.batchAvailable = null;
+    LibraryPage.onEditCurrent = null;
+    LibraryPage.onPlayCurrent = null;
+    LibraryPage.onRevealCurrent = null;
+    LibraryPage.onCopyPathCurrent = null;
+    LibraryPage.onLyricsTool = null;
+    LibraryPage.onClassifyCurrent = null;
+    LibraryPage.onFillAudioMeta = null;
+    LibraryPage.onConvertMp3 = null;
+    LibraryPage.onBatchTag = null;
+    LibraryPage.onBatchCover = null;
+    LibraryPage.onBatchLyrics = null;
+    LibraryPage.onBatchEdit = null;
+    LibraryPage.onConvertTagsZh = null;
+    LibraryPage.onClearAllTags = null;
+    LibraryPage.onRenameByTag = null;
+    LibraryPage.onRenameFiles = null;
+    LibraryPage.onDeleteSelected = null;
+    LibraryPage.onSelectAll = null;
+    LibraryPage.onClearMatchMemory = null;
+    LibraryPage.sortKeyOf = null;
+    LibraryPage.sortDescOf = null;
+    LibraryPage.onSortTo = null;
+    LibraryPage.filterOf = null;
+    LibraryPage.onFilterTo = null;
+    LibraryPage.hiddenColsOf = null;
+    LibraryPage.onToggleColumn = null;
+    LibraryPage.detailPanelOf = null;
+    LibraryPage.onToggleDetailPanel = null;
   }
 
   Future<void> _autoScan() async {
@@ -1830,7 +2108,12 @@ class _LibraryPageState extends State<LibraryPage> {
   ///
   /// 三个条件全满足才显示：桌面端、表格模式（手机保持原样）、窗口够宽。
   /// 窗口宽度阈值 = 侧栏宽 + 列表最小可用宽（约 620）。
+  ///
+  /// 视图菜单可以**手动覆盖**（[_detailPanelForced]）：用户明确关掉时即使窗口
+  /// 够宽也不显示；明确打开时即使窗口偏窄也显示（那时列表会挤，但那是他的选择）。
   bool get _showDetailPanel {
+    final bool? forced = _detailPanelForced;
+    if (forced != null) return forced && Repo.isDesktop;
     if (!Repo.isDesktop) return false;
     if (!_tableMode) return false;
     final double w = MediaQuery.maybeOf(context)?.size.width ?? 0;
@@ -1858,23 +2141,7 @@ class _LibraryPageState extends State<LibraryPage> {
   /// 的表头可用宽是 685，`RenderFlex overflowed by 13 pixels`（数字精确对上）。
   /// 故本版把各列下限整体收紧到 **658**（留 27px 余量），
   /// 新增 `test/app/mo_table_header_minwidth_test.dart` 钉住这条不变量。
-  static const List<MoTableColumn> _tableColumns = <MoTableColumn>[
-    MoTableColumn(key: 1, label: '标题', flex: 24, minWidth: 130),
-    MoTableColumn(key: 2, label: '歌手', flex: 14, minWidth: 72),
-    MoTableColumn(key: 3, label: '专辑', flex: 15, minWidth: 80),
-    MoTableColumn(key: 7, label: '格式', flex: 7, minWidth: 46, align: TextAlign.center),
-    // 2026-12-10 用户要求：桌面端要能看时长。原来八列里根本没有这一列，
-    // 表格单元格 `_tableCells` 也没有对应的 key，所以桌面永远看不到时长
-    // ——这正是「桌面端没有时长显示」的根因（不是没读到，是压根没显示位）。
-    //
-    // key 取 10（4/5/7/8/9 已被大小/修改时间/格式/码率/采样率占用），
-    // `_sorts` 必须同步加一项，否则点了列头排序会落到 default 分支。
-    MoTableColumn(key: 10, label: '时长', flex: 7, minWidth: 52, align: TextAlign.right),
-    MoTableColumn(key: 8, label: '码率', flex: 8, minWidth: 58, align: TextAlign.right),
-    MoTableColumn(key: 9, label: '采样率', flex: 8, minWidth: 60, align: TextAlign.right),
-    MoTableColumn(key: 4, label: '大小', flex: 8, minWidth: 58, align: TextAlign.right),
-    MoTableColumn(key: 5, label: '修改时间', flex: 9, minWidth: 82, align: TextAlign.right),
-  ];
+  static const List<MoTableColumn> _tableColumns = LibraryPage.desktopColumns;
 
   /// 用户拖拽后的列宽（像素）。键为列 key，值为宽度。
   ///

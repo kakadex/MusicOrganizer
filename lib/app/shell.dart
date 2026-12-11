@@ -2,18 +2,27 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'repo.dart';
 import 'repo_changes.dart';
+import 'theme/font_scale.dart';
 import 'theme/theme_controller.dart';
 import 'ui_kit.dart';
 import 'app_focus.dart';
 import 'desktop/desktop_chrome.dart';
 import 'desktop/desktop_menu_bar.dart';
+import 'desktop/desktop_menus.dart';
+import '../core/organize/folder_template.dart';
+import '../core/source/endpoints.dart';
 import '../core/version.dart';
+import '../feature/health/health_page.dart';
 import '../feature/history/history_page.dart';
 import '../feature/organize/organize_page.dart';
 import '../feature/settings/about_page.dart';
+import '../feature/settings/data_source_page.dart';
+import '../feature/settings/folder_page.dart';
+import '../feature/settings/license_page.dart';
 import '../core/tx/journal.dart';
 import '../platform/drop_channel.dart';
 import '../platform/external_open.dart';
@@ -243,110 +252,7 @@ class _MoShellState extends State<MoShell> {
   Widget _desktopChrome(Widget body) {
     final Repo repo = Repo.instance;
     return DesktopMenuBar(
-      items: <DesktopMenu>[
-        DesktopMenu(
-          title: '文件(F)',
-          mnemonic: 'F',
-          items: <DesktopMenuEntry>[
-            DesktopMenuEntry.item(
-              label: '选择曲库目录...',
-              shortcut: 'Ctrl+O',
-              onPressed: _pickRoot,
-            ),
-            DesktopMenuEntry.item(
-              label: '重新扫描',
-              shortcut: 'F5',
-              onPressed: _rescan,
-              enabled: repo.hasRoot,
-            ),
-            const DesktopMenuEntry.separator(),
-            DesktopMenuEntry.item(
-              label: '退出',
-              shortcut: 'Alt+F4',
-              onPressed: () => SystemNavigator.pop(),
-            ),
-          ],
-        ),
-        DesktopMenu(
-          title: '编辑(E)',
-          mnemonic: 'E',
-          items: <DesktopMenuEntry>[
-            DesktopMenuEntry.item(
-              label: '撤销上一批写入',
-              shortcut: 'Ctrl+Z',
-              onPressed: _undoLast,
-            ),
-            // 2026-11-29 用户要求：「撤销历史」归到「编辑」下。
-            // 语义上也对——撤销与历史是一伙的，都属「改坏了怎么退回」。
-            DesktopMenuEntry.item(
-              label: '撤销历史...',
-              onPressed: () => _pushPage(const HistoryPage()),
-            ),
-            const DesktopMenuEntry.separator(),
-            DesktopMenuEntry.item(
-              label: '查找',
-              shortcut: 'Ctrl+F',
-              onPressed: AppFocus.focusSearch,
-            ),
-          ],
-        ),
-        DesktopMenu(
-          title: '视图(V)',
-          mnemonic: 'V',
-          items: <DesktopMenuEntry>[
-            // 2026-11-29 用户要求：主题切换加到「视图」里。
-            // 三项与设置页「外观」卡片同一套语义（跟随系统 / 浅色 / 深色），
-            // 落盘也走同一个 key（theme_mode），两边永远同步。
-            //
-            // 注意：「设置...」这一项已按用户要求删除——右上角齿轮已经能打开
-            // 设置，菜单里再来一条是重复入口。视图菜单只留「改变看法」的事。
-            DesktopMenuEntry.item(
-              label: '外观：跟随系统',
-              onPressed: () => _setThemeMode(ThemeMode.system),
-            ),
-            DesktopMenuEntry.item(
-              label: '外观：浅色',
-              onPressed: () => _setThemeMode(ThemeMode.light),
-            ),
-            DesktopMenuEntry.item(
-              label: '外观：深色',
-              onPressed: () => _setThemeMode(ThemeMode.dark),
-            ),
-          ],
-        ),
-        DesktopMenu(
-          title: '工具(T)',
-          mnemonic: 'T',
-          items: <DesktopMenuEntry>[
-            DesktopMenuEntry.item(
-              label: '扫描与整理...',
-              onPressed: () => _pushPage(const OrganizePage(
-                  section: OrganizeSection.organize, embedded: true)),
-              enabled: repo.hasRoot,
-            ),
-            DesktopMenuEntry.item(
-              label: '清理与查重...',
-              onPressed: () => _pushPage(const OrganizePage(
-                  section: OrganizeSection.cleanup, embedded: true)),
-              enabled: repo.hasRoot,
-            ),
-          ],
-        ),
-        DesktopMenu(
-          title: '帮助(H)',
-          mnemonic: 'H',
-          items: <DesktopMenuEntry>[
-            DesktopMenuEntry.item(
-              label: '检查更新...',
-              onPressed: () => UpdateSheet.show(context),
-            ),
-            DesktopMenuEntry.item(
-              label: '关于...',
-              onPressed: () => _pushPage(const AboutPage()),
-            ),
-          ],
-        ),
-      ],
+      items: buildMenus(_menuHost(repo)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -364,6 +270,178 @@ class _MoShellState extends State<MoShell> {
         ],
       ),
     );
+  }
+
+  // ---- 六个一级菜单（2026-12-11 重做） ----
+  //
+  // **菜单结构已移到 `desktop_menus.dart`**：那边是纯函数 `buildMenus(host)`，
+  // 只依赖 [MenuHost] 这一组回调，不碰任何全局状态。这样「所有功能都能在
+  // 二级菜单点到」这件事可以直接写测试断言（见
+  // `test/app/desktop_menu_structure_test.dart`），不用启动整个 App。
+  //
+  // 这里只负责把「壳层能做的事」打包成 [MenuHost] 交给它。
+
+  /// 菜单项是否可点：当前项存在（来自曲库页注入的 `currentAvailable`）。
+  bool _hasCurrent() => LibraryPage.currentAvailable?.call() ?? false;
+
+  /// 菜单项是否可点：有可批量处理的曲目。
+  bool _hasBatch() => LibraryPage.batchAvailable?.call() ?? false;
+
+  /// 把壳层的动作打包成 [MenuHost]。
+  ///
+  /// **每个字段都指向一个既有方法**，不在这里写业务逻辑——菜单点「批量补标签」
+  /// 与右键点「批量补标签」最终都落到曲库页的同一个 `_matchFiles`。
+  MenuHost _menuHost(Repo repo) {
+    return MenuHost(
+      hasRoot: () => repo.hasRoot,
+      hasCurrent: _hasCurrent,
+      hasBatch: _hasBatch,
+      themeModeOf: () => repo.themeController?.mode ?? ThemeMode.system,
+      fontScaleOf: () => FontScale.instance.scale,
+      sortKeyOf: () => LibraryPage.sortKeyOf?.call() ?? 0,
+      filterOf: () => LibraryPage.filterOf?.call() ?? 0,
+      hiddenColsOf: () => LibraryPage.hiddenColsOf?.call() ?? <int>{},
+      detailPanelOf: () => LibraryPage.detailPanelOf?.call() ?? false,
+      organizeTemplateOf: _organizeTemplateNow,
+      // ---- 文件 ----
+      pickRoot: _pickRoot,
+      manageFolders: () => _pushPage(const FolderPage()),
+      removeRoot: _confirmRemoveRoot,
+      rescan: _rescan,
+      quit: () => SystemNavigator.pop(),
+      playCurrent: () => LibraryPage.onPlayCurrent?.call(),
+      revealCurrent: () => LibraryPage.onRevealCurrent?.call(),
+      copyPathCurrent: () => LibraryPage.onCopyPathCurrent?.call(),
+      // ---- 编辑 ----
+      undoLast: _undoLast,
+      openHistory: () => _pushPage(const HistoryPage()),
+      focusSearch: AppFocus.focusSearch,
+      selectAll: () => LibraryPage.onSelectAll?.call(),
+      editCurrent: () => LibraryPage.onEditCurrent?.call(),
+      batchEdit: () => LibraryPage.onBatchEdit?.call(),
+      convertTagsZh: () => LibraryPage.onConvertTagsZh?.call(),
+      clearAllTags: () => LibraryPage.onClearAllTags?.call(),
+      // ---- 视图 ----
+      setThemeMode: (ThemeMode m) => unawaited(_setThemeMode(m)),
+      setFontScale: (double v) => unawaited(_setFontScale(v)),
+      sortTo: (int key) => LibraryPage.onSortTo?.call(key),
+      filterTo: (int index) => LibraryPage.onFilterTo?.call(index),
+      toggleColumn: (int key) => LibraryPage.onToggleColumn?.call(key),
+      toggleDetailPanel: () => LibraryPage.onToggleDetailPanel?.call(),
+      // ---- 整理 ----
+      autoOrganize: () => _pushPage(const OrganizePage(
+          section: OrganizeSection.organize, embedded: true)),
+      setOrganizeTemplate: (String p) => unawaited(_setOrganizeTemplate(p)),
+      renameFiles: () => LibraryPage.onRenameFiles?.call(),
+      renameByTag: () => LibraryPage.onRenameByTag?.call(),
+      dedupe: () => _pushPage(const OrganizePage(
+          section: OrganizeSection.cleanup,
+          embedded: true,
+          autoRun: OrganizeAutoRun.dedupe)),
+      flatten: () => _pushPage(const OrganizePage(
+          section: OrganizeSection.cleanup,
+          embedded: true,
+          autoRun: OrganizeAutoRun.flatten)),
+      emptyDirs: () => _pushPage(const OrganizePage(
+          section: OrganizeSection.cleanup,
+          embedded: true,
+          autoRun: OrganizeAutoRun.emptyDirs)),
+      junk: () => _pushPage(const OrganizePage(
+          section: OrganizeSection.cleanup,
+          embedded: true,
+          autoRun: OrganizeAutoRun.junk)),
+      classifyCurrent: () => LibraryPage.onClassifyCurrent?.call(),
+      // ---- 工具 ----
+      fillAudioMeta: () => LibraryPage.onFillAudioMeta?.call(),
+      convertMp3: () => LibraryPage.onConvertMp3?.call(),
+      batchTag: () => LibraryPage.onBatchTag?.call(),
+      batchCover: () => LibraryPage.onBatchCover?.call(),
+      batchLyrics: () => LibraryPage.onBatchLyrics?.call(),
+      lyricsTool: () => LibraryPage.onLyricsTool?.call(),
+      healthCsv: () => _pushPage(const HealthPage()),
+      runLog: () =>
+          _pushPage(const SettingsPage(openPanel: SettingsPanel.log)),
+      dataSources: () => _pushPage(const DataSourcePage()),
+      clearMatchMemory: () => LibraryPage.onClearMatchMemory?.call(),
+      exportBackup: () =>
+          _pushPage(const SettingsPage(openPanel: SettingsPanel.exportBackup)),
+      importBackup: () =>
+          _pushPage(const SettingsPage(openPanel: SettingsPanel.importBackup)),
+      restoreDefaults: () => _pushPage(
+          const SettingsPage(openPanel: SettingsPanel.restoreDefaults)),
+      openSettings: _openSettings,
+      // ---- 帮助 ----
+      checkUpdate: () => UpdateSheet.show(context),
+      about: () => _pushPage(const AboutPage()),
+      license: () => _pushPage(const ProjectLicensePage()),
+      homepage: () => unawaited(_openUrl(Endpoints.urlOf('gitee', 2))),
+      feedback: () =>
+          unawaited(_openUrl('${Endpoints.urlOf('update', 2)}/issues')),
+      privacy: () => unawaited(
+          _openUrl('${Endpoints.urlOf('gitee', 2)}/blob/main/PRIVACY.md')),
+      giteeReleases: () => unawaited(_openUrl(Endpoints.urlOf('gitee', 1))),
+      githubReleases: () => unawaited(_openUrl(Endpoints.urlOf('update', 1))),
+    );
+  }
+
+  /// 当前归类目录规则（菜单打勾用）。
+  String _organizeTemplateNow() {
+    final String? saved = Repo.instance.settings.get<String>('organize_template');
+    if (saved == null) return FolderTemplate.builtin.first.pattern;
+    final bool known =
+        FolderTemplate.builtin.any((FolderTemplate t) => t.pattern == saved);
+    return known ? saved : FolderTemplate.builtin.first.pattern;
+  }
+
+  Future<void> _setOrganizeTemplate(String pattern) async {
+    await Repo.instance.setSetting('organize_template', pattern);
+    if (!mounted) return;
+    moSnack(context, '归类规则已切换：${FolderTemplate.of(pattern).name}');
+  }
+
+  /// 菜单里切换字体大小（与设置页「外观」卡片同一个 key）。
+  Future<void> _setFontScale(double v) async {
+    FontScale.instance.set(v);
+    await Repo.instance.setSetting('font_scale', v);
+  }
+
+  /// 移除当前曲库目录（菜单版，与设置页同一个确认文案）。
+  Future<void> _confirmRemoveRoot() async {
+    final String path = Repo.instance.root?.rootDocId ?? '';
+    if (path.isEmpty) return;
+    final bool? ok = await showMoSheet<bool>(
+      context,
+      title: '移除曲库目录？',
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.all(MoKit.pagePad),
+          child: Text('只是从本应用里移除，不会删除任何文件。',
+              style: TextStyle(fontSize: MoKit.fsBody, color: MoKit.text(context))),
+        ),
+        Padding(
+          padding: const EdgeInsets.all(MoKit.pagePad),
+          child: MoButton('确认移除', primary: false,
+              onPressed: () => Navigator.of(context).pop(true)),
+        ),
+      ],
+    );
+    if (ok != true || !mounted) return;
+    await Repo.instance.clearRoot();
+    if (!mounted) return;
+    moSnack(context, '已移除曲库目录');
+  }
+
+  Future<void> _openUrl(String url) async {
+    final Uri? uri = Uri.tryParse(url);
+    if (uri == null || url.isEmpty) {
+      if (mounted) moSnack(context, '地址无效：$url');
+      return;
+    }
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      if (mounted) moSnack(context, '打不开浏览器，请手动复制：$url');
+    }
   }
 
   /// 桌面菜单跳页（与页面内 `Navigator.push` 同一套）。

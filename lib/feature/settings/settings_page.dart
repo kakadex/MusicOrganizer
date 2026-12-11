@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
@@ -30,12 +31,34 @@ import '../library/media_import_sheet.dart';
 import '../history/history_page.dart';
 import '../../platform/windows_file_assoc.dart';
 
+/// 设置页打开后要**直接弹出**的面板（桌面菜单直达用）。
+///
+/// ## 为什么需要这个枚举
+///
+/// 「运行日志 / 导出设置 / 导入设置 / 恢复默认设置」原本只能「进设置页 →
+/// 找到维护卡片 → 点条目」三步。桌面菜单要能一键到达，但那些面板的实现
+/// 都在本页私有方法里（`_showLog` / `_export` / `_import` / `_restoreDefaults`）。
+///
+/// 两种做法：① 把四个方法提成公共静态方法（要重写一遍 context 依赖）；
+/// ② 本页接一个「进来后自动弹哪个」的参数，进来第一帧就调既有方法。
+/// 选 ②：**面板实现只有一份**，菜单与设置页点的是同一段代码，不会分叉。
+enum SettingsPanel {
+  none,
+  log,
+  exportBackup,
+  importBackup,
+  restoreDefaults,
+}
+
 /// 设置页：偏好 / 整理 / 主题 / 维护 / 备份 / 关于（更新检查与更新渠道都收在「关于」里）。
 ///
 /// 2026-10-30 起主界面只保留音乐库，「整理」页整体并入本页：曲库整理与清理查重
 /// 各是一个入口，点进去才是具体功能（见 [_organizeCard]）。
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key});
+  const SettingsPage({super.key, this.openPanel = SettingsPanel.none});
+
+  /// 进来后自动弹出的面板（桌面菜单直达用；默认不弹）。
+  final SettingsPanel openPanel;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -60,6 +83,25 @@ class _SettingsPageState extends State<SettingsPage> {
     if (WindowsFileAssoc.supported) {
       WindowsFileAssoc.isEnabled().then((bool on) {
         if (mounted) setState(() => _assocEnabled = on);
+      });
+    }
+    // 菜单直达：进来第一帧就弹对应面板（等转场动画走完再弹，否则面板会
+    // 跟着页面一起从右边滑进来，看着像"弹了两次"）。
+    if (widget.openPanel != SettingsPanel.none) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        switch (widget.openPanel) {
+          case SettingsPanel.log:
+            unawaited(_showLog());
+          case SettingsPanel.exportBackup:
+            unawaited(_export());
+          case SettingsPanel.importBackup:
+            unawaited(_import());
+          case SettingsPanel.restoreDefaults:
+            unawaited(_restoreDefaults());
+          case SettingsPanel.none:
+            break;
+        }
       });
     }
   }

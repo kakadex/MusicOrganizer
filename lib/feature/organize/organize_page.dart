@@ -35,6 +35,37 @@ import 'rename_flow.dart';
 /// 每个入口带一个 section，页面只渲染对应那张卡，不再平铺全部内容。
 enum OrganizeSection { all, organize, cleanup }
 
+/// 整理页进来后**自动执行**哪个动作（桌面菜单直达用）。
+///
+/// ## 为什么需要这个枚举
+///
+/// 「重复文件筛选 / 扁平化 / 空文件夹 / 垃圾文件」这四个动作原本都在
+/// `_cleanCard` 里，要先「进页面 → 找到那一行 → 点一下」。桌面菜单要一键
+/// 直达，但它们的实现都是本页私有方法，且共享同一份「曲库全量文件 +
+/// 扫描状态」——拆成四个独立页面会让每点一次都重建一遍扫描。
+///
+/// 做法与设置页的 [SettingsPanel] 一致：页面接一个「进来后自动执行哪个」
+/// 的参数，首帧后调既有方法。**动作实现只有一份**，菜单与页面内点击
+/// 走的是同一段代码，不会分叉。
+enum OrganizeAutoRun {
+  none,
+
+  /// 文件名清理（按清理规则或模板，先出计划再确认）
+  renameFiles,
+
+  /// 重复文件筛选
+  dedupe,
+
+  /// 扁平化文件夹
+  flatten,
+
+  /// 清理空文件夹
+  emptyDirs,
+
+  /// 垃圾文件（进页面本来就会自动扫，这个值表示「扫完直接打开删除面板」）
+  junk,
+}
+
 /// 整理页：**按 section 显示任务卡**（扫描与整理 / 清理与查重）。
 ///
 /// 危险动作（移动、删除）一律「先出计划 → 用户确认 → 再执行」。
@@ -43,6 +74,7 @@ class OrganizePage extends StatefulWidget {
     super.key,
     this.section = OrganizeSection.all,
     this.embedded = false,
+    this.autoRun = OrganizeAutoRun.none,
   });
 
   /// 只渲染哪一块。
@@ -50,6 +82,9 @@ class OrganizePage extends StatefulWidget {
 
   /// 作为二级页从设置推入：顶部显示返回箭头。
   final bool embedded;
+
+  /// 进来后自动执行的动作（桌面菜单直达用；默认不执行）。
+  final OrganizeAutoRun autoRun;
 
   /// 本次运行内的垃圾扫描结果缓存。
   ///
@@ -179,6 +214,48 @@ class _OrganizePageState extends State<OrganizePage> {
         if (!mounted) return;
         unawaited(_autoJunkScan());
       });
+    }
+    // 桌面菜单直达：首帧后自动执行对应动作（等转场走完，否则会跟动画抢）
+    if (widget.autoRun != OrganizeAutoRun.none) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(_runAuto());
+      });
+    }
+  }
+
+  /// 执行 [OrganizePage.autoRun] 指定的动作。
+  ///
+  /// 全部复用页面内既有方法：菜单点「重复文件筛选」与页面内点那一行走的是
+  /// 同一个 `_dedupe`，**不复制任何业务逻辑**。
+  Future<void> _runAuto() async {
+    // 转场动画约 300ms；这些动作都会弹面板或碰磁盘，跟动画抢会顿。
+    await Future<void>.delayed(const Duration(milliseconds: 320));
+    if (!mounted) return;
+    if (!_repo.hasRoot) return;
+    final List<VFile> all = _repo.files;
+    switch (widget.autoRun) {
+      case OrganizeAutoRun.renameFiles:
+        if (all.isNotEmpty) await _renameFiles(all);
+      case OrganizeAutoRun.dedupe:
+        if (all.isNotEmpty) await _dedupe(all);
+      case OrganizeAutoRun.flatten:
+        if (all.isNotEmpty) await _flatten();
+      case OrganizeAutoRun.emptyDirs:
+        await _emptyDirs();
+      case OrganizeAutoRun.junk:
+        // 垃圾扫描是进页面就自动跑的（见 initState），这里等它扫完再开面板
+        for (int i = 0; i < 40 && _junkScanning; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        }
+        if (!mounted) return;
+        if (_junkScanned && _junkFiles.isNotEmpty) {
+          await _junk();
+        } else if (_junkScanned) {
+          moSnack(context, '没有发现垃圾文件');
+        }
+      case OrganizeAutoRun.none:
+        break;
     }
   }
 
