@@ -265,51 +265,64 @@ class _BodyState extends State<_Body> {
                 onChanged: (bool? v) =>
                     setState(() => t.selected = v == true),
               ),
-              Expanded(
-                child: InkWell(
-                  onTap: () => setState(() {
-                    if (open) {
-                      _expanded.remove(t.docId);
-                    } else {
-                      _expanded.add(t.docId);
-                    }
-                  }),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(t.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                fontSize: MoKit.fsBody,
-                                fontWeight: FontWeight.w500,
-                                color: MoKit.text(context))),
-                        if (t.path.isNotEmpty)
-                          Text(t.path,
+          // 整行（除左侧 Checkbox）都可点击展开/收起。
+          //
+          // **2026-12-12 修**：原来 `InkWell` 只包住中间那段文字，右侧的
+          // 展开箭头（`expand_less/expand_more`）在它**外面** —— 点箭头
+          // 没有任何反应。用户报「歌词预览点不开」，很可能点的就是箭头。
+          // 现在把箭头也纳入点击区，整行（勾选框除外）都能点。
+          Expanded(
+            child: InkWell(
+              onTap: () => setState(() {
+                if (open) {
+                  _expanded.remove(t.docId);
+                } else {
+                  _expanded.add(t.docId);
+                }
+              }),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(t.name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                  fontSize: MoKit.fsCaption,
-                                  color: MoKit.sub(context))),
-                        if (t.note.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: Text(t.note,
-                                maxLines: 2,
+                                  fontSize: MoKit.fsBody,
+                                  fontWeight: FontWeight.w500,
+                                  color: MoKit.text(context))),
+                          if (t.path.isNotEmpty)
+                            Text(t.path,
+                                maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                    fontSize: MoKit.fsCaption, color: accent)),
-                          ),
-                      ],
+                                    fontSize: MoKit.fsCaption,
+                                    color: MoKit.sub(context))),
+                          if (t.note.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Text(t.note,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      fontSize: MoKit.fsCaption, color: accent)),
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
+                    // 箭头放进 InkWell 内部：它现在是可点区的一部分
+                    Icon(open ? Icons.expand_less : Icons.expand_more,
+                        size: 18, color: MoKit.sub(context)),
+                    const SizedBox(width: 6),
+                  ],
                 ),
               ),
-              Icon(open ? Icons.expand_less : Icons.expand_more,
-                  size: 18, color: MoKit.sub(context)),
-              const SizedBox(width: 6),
+            ),
+          ),
             ],
           ),
           if (open)
@@ -337,53 +350,161 @@ class _BodyState extends State<_Body> {
 
   Widget _line(BuildContext context, WriteTarget t, WriteLine l) {
     final bool dim = !l.changed;
-    return Row(
+    // 完整内容（歌词这类长文本）：构造时 oldText/newText 已被压成一行摘要，
+    // 全文只留在 payload 里。用户 2026-12-12 反馈「歌词预览点不开，看不到
+    // 歌词内容」——就是这个原因：界面从头到尾没读过 payload。
+    final String full = _fullTextOf(l);
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Checkbox(
-          value: l.selected,
-          visualDensity: VisualDensity.compact,
-          onChanged: (bool? v) =>
-              setState(() => l.selected = v == true),
-        ),
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.only(top: 11),
-            child: RichText(
-              text: TextSpan(
-                style: TextStyle(
-                  fontSize: MoKit.fsCaption,
-                  color: dim ? MoKit.faint(context) : MoKit.text(context),
-                ),
-                children: <TextSpan>[
-                  TextSpan(
-                      text: '${l.label}：',
-                      style: TextStyle(color: MoKit.sub(context))),
-                  TextSpan(
-                    text: l.oldShown,
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Checkbox(
+              value: l.selected,
+              visualDensity: VisualDensity.compact,
+              onChanged: (bool? v) =>
+                  setState(() => l.selected = v == true),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 11),
+                child: RichText(
+                  text: TextSpan(
                     style: TextStyle(
-                      decoration: l.changed ? TextDecoration.lineThrough : null,
-                      decorationColor: MoKit.faint(context),
+                      fontSize: MoKit.fsCaption,
+                      color: dim ? MoKit.faint(context) : MoKit.text(context),
                     ),
-                  ),
-                  if (l.changed) ...<TextSpan>[
-                    const TextSpan(text: '  →  '),
-                    TextSpan(
-                      text: l.newShown,
-                      style: TextStyle(
-                        color: t.risky
-                            ? MoKit.err(context)
-                            : MoKit.primary(context),
-                        fontWeight: FontWeight.w500,
+                    children: <TextSpan>[
+                      TextSpan(
+                          text: '${l.label}：',
+                          style: TextStyle(color: MoKit.sub(context))),
+                      TextSpan(
+                        text: l.oldShown,
+                        style: TextStyle(
+                          decoration: l.changed ? TextDecoration.lineThrough : null,
+                          decorationColor: MoKit.faint(context),
+                        ),
                       ),
-                    ),
-                  ] else
-                    const TextSpan(text: '（未变）'),
-                ],
+                      if (l.changed) ...<TextSpan>[
+                        const TextSpan(text: '  →  '),
+                        TextSpan(
+                          text: l.newShown,
+                          style: TextStyle(
+                            color: t.risky
+                                ? MoKit.err(context)
+                                : MoKit.primary(context),
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ] else
+                        const TextSpan(text: '（未变）'),
+                    ],
+                  ),
+                ),
               ),
+            ),
+          ],
+        ),
+        // 有完整文本时给一个「查看全文」入口。
+        //
+        // 为什么不直接把全文铺开：歌词常有几十行，12 首一起铺会把确认面板
+        // 撑到无法勾选。默认收起、点开才显示，是「能复核」与「能操作」的平衡。
+        if (full.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(left: 40, right: 4, bottom: 8),
+            child: _FullTextBlock(text: full, label: l.label),
+          ),
+      ],
+    );
+  }
+
+  /// 取出这一行的完整文本（没有则返回空串）。
+  ///
+  /// 判定口径：`payload` 是 String 且**明显长于摘要**才算「有全文」。
+  /// 这样封面（payload 是 Uint8List）、`lrc` 标记行（payload 为 null）
+  /// 都不会误触发；而歌词、繁转简的整段新值会正常显示。
+  static String _fullTextOf(WriteLine l) {
+    final Object? p = l.payload;
+    if (p is! String) return '';
+    final String s = p;
+    if (s.trim().isEmpty) return '';
+    // 与摘要长度相当就没必要再给入口（避免「点开发现和上面一样」）
+    final int briefLen = l.oldShown.length + l.newShown.length;
+    return s.length > briefLen + 8 ? s : '';
+  }
+}
+
+/// 「查看全文」折叠块：默认收起，点一下展开完整内容。
+///
+/// **为什么用可折叠而不是弹窗**：用户是在逐首勾选的过程中复核，弹窗会
+/// 打断勾选流程（关掉后还要重新找到那一行）。就地展开能边看边勾。
+class _FullTextBlock extends StatefulWidget {
+  const _FullTextBlock({required this.text, required this.label});
+
+  final String text;
+
+  /// 字段名（「内嵌歌词」），用于按钮文案，让用户知道展开的是什么。
+  final String label;
+
+  @override
+  State<_FullTextBlock> createState() => _FullTextBlockState();
+}
+
+class _FullTextBlockState extends State<_FullTextBlock> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final int lineCount = widget.text
+        .split('\n')
+        .where((String s) => s.trim().isNotEmpty)
+        .length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        InkWell(
+          onTap: () => setState(() => _open = !_open),
+          borderRadius: BorderRadius.circular(MoKit.radiusRow),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(_open ? Icons.unfold_less : Icons.unfold_more,
+                    size: 15, color: MoKit.primary(context)),
+                const SizedBox(width: 4),
+                Text(
+                  _open
+                      ? '收起${widget.label}'
+                      : '点开看${widget.label}全文（$lineCount 行）',
+                  style: TextStyle(
+                      fontSize: MoKit.fsCaption, color: MoKit.primary(context)),
+                ),
+              ],
             ),
           ),
         ),
+        if (_open)
+          Container(
+            width: double.infinity,
+            constraints: const BoxConstraints(maxHeight: 260),
+            margin: const EdgeInsets.only(top: 2, bottom: 4),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: MoKit.bg(context),
+              borderRadius: BorderRadius.circular(MoKit.radiusRow),
+              border: Border.all(color: MoKit.line(context)),
+            ),
+            // 用 SelectableText：用户常要把歌词复制出去核对
+            child: SingleChildScrollView(
+              child: SelectableText(
+                widget.text,
+                style: TextStyle(
+                    fontSize: MoKit.fsCaption, color: MoKit.text(context)),
+              ),
+            ),
+          ),
       ],
     );
   }
