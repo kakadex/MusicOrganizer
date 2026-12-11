@@ -38,6 +38,7 @@ import '../../core/task/task_center.dart';
 import '../covers/covers_page.dart';
 import '../editor/editor_page.dart';
 import '../../platform/mini_player.dart';
+import '../../platform/play_bar.dart';
 import '../../platform/reveal_in_explorer.dart';
 import '../../core/fs/saf_file_store.dart';
 import '../lyrics_batch/lyrics_batch_page.dart';
@@ -321,6 +322,12 @@ class _LibraryPageState extends State<LibraryPage> {
     LibraryPage.onPlayerCommand = _handlePlayerCommand;
     // 桌面菜单：把「当前项 / 选中集」这条通道接到菜单栏（2026-12-11）
     _wireDesktopMenu();
+    // 播放条左上角「定位到正在播放的曲目」（2026-12-11）。
+    //
+    // 与 `LibraryPage.onPlayerCommand` 同一套静态挂载：播放条在 shell 里，
+    // 列表状态在本页，走静态回调耦合最小。离开本页时置空，播放条那边
+    // 据此不渲染这个按钮（编辑器页就没有列表可跳）。
+    PlayBar.onLocate = _locatePlaying;
     // 播完自动连播（0.3.5）：播完接当前筛选列表的下一首，到尾就停
     MiniPlayer.onNextTrack = _autoNextTrack;
     WidgetsBinding.instance.addPostFrameCallback((_) => _autoScan());
@@ -413,6 +420,7 @@ class _LibraryPageState extends State<LibraryPage> {
     _scrollController.dispose();
     _search.dispose();
     LibraryPage.onPlayerCommand = null;
+    PlayBar.onLocate = null;
     _unwireDesktopMenu();
     MiniPlayer.onNextTrack = null;
     super.dispose();
@@ -1635,6 +1643,54 @@ class _LibraryPageState extends State<LibraryPage> {
           ..clear()
           ..add(_shown[next].docId);
       }
+    });
+    _scrollCurrentIntoView();
+  }
+
+  /// 定位到**正在播放的那一首**（2026-12-11 用户要求：播放条左上角按钮）。
+  ///
+  /// ## 行为
+  ///
+  /// 在**当前筛选结果**里找到正在播放的曲目 → 选中它 → 滚动到可见 → 给一句
+  /// 提示。找不到时也要给明确提示，不能静默什么都不做。
+  ///
+  /// ## 三个必须处理的边界
+  ///
+  /// 1. **没有在播的歌**：播放条本身不显示，走不到这里；仍兜底一句提示。
+  /// 2. **当前筛选下看不到那首**（例如筛选是「无封面」而它已经有封面）：
+  ///    提示「当前筛选下看不到，先切回「全部」」。**不擅自改用户的筛选**——
+  ///    那会让他莫名其妙丢掉自己设的视图。
+  /// 3. **它本来就在可见范围内**：仍然选中并滚到中间，让用户一眼看到；
+  ///    不能用「已经可见就什么都不做」，那样点了会像没反应。
+  void _locatePlaying() {
+    final PlayerState? st = MiniPlayer.instance.state;
+    final VFile? playing = st?.file;
+    if (playing == null) {
+      moSnack(context, '当前没有正在播放的曲目');
+      return;
+    }
+    final int at = _shown.indexWhere(
+        (Entry e) => e.file?.docId == playing.docId);
+    if (at < 0) {
+      // 曲库里有这首、但被当前筛选挡掉了。区分开说，用户才知道该切筛选
+      final bool inLibrary = Repo.instance.files
+          .any((VFile f) => f.docId == playing.docId);
+      moSnack(
+        context,
+        inLibrary
+            ? '这首在当前筛选下看不到，先切回「全部」'
+            : '正在播放的曲目已不在曲库里（可能被删除或改名）',
+      );
+      return;
+    }
+    setState(() {
+      _current = at;
+      _lastTapIndex = at;
+      // 定位是「把注意力挪过去」，不是多选：清掉其它选中，只留这一行
+      _selectMode = false;
+      _selected
+        ..clear()
+        ..add(_shown[at].docId);
     });
     _scrollCurrentIntoView();
   }

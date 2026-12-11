@@ -3,6 +3,9 @@
 /// 布局（用户指定）：控制按钮在进度条**上方**居中一行——左「快退 5 秒」、
 /// 中「播放/暂停」、右「快进 5 秒」；进度条加高到约 0.5cm（19dp 轨道 +
 /// 大拇指），整体高度约为初版的三倍，避免误触。
+///
+/// 2026-12-11 用户要求：**左上角加「定位」按钮**，点一下跳回曲库列表里
+/// 正在播放的那一首。
 library;
 
 import 'package:flutter/material.dart';
@@ -14,6 +17,20 @@ import 'mini_player.dart';
 class PlayBar extends StatelessWidget {
   const PlayBar({super.key});
 
+  /// 「定位到正在播放的曲目」回调（2026-12-11）。
+  ///
+  /// ## 为什么用静态回调而不是构造参数
+  ///
+  /// `PlayBar` 挂在两处（`shell.dart` 主界面、`editor_page.dart` 编辑器），
+  /// 而「跳到列表某一行」这个能力只有曲库页有（它持有 `_shown` / 滚动控制器）。
+  /// 用构造参数就得让 shell 拿到 LibraryPage 的 State —— 那是更差的耦合。
+  ///
+  /// 所以照既有 `LibraryPageStateGuard` 的同一套做法：曲库页在 `initState`
+  /// 注入、`dispose` 置空；播放条直接调静态方法。**为 null 表示当前页没有
+  /// 列表可跳**（比如在编辑器页），此时按钮不渲染。
+  static VoidCallback? onLocate;
+
+  /// 当前是否正在播放某一首（没有时整条都不显示，见 [build]）。
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -51,7 +68,8 @@ class _Bar extends StatelessWidget {
         ),
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
         child: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
-          // 关闭按钮：窗口右上角（Stack 叠放，不占居中行的位置）
+          // 关闭按钮在右上角、定位按钮在左上角：都用 Stack 绝对定位，
+          // 不挤占中间三个主按钮的居中排位（用户指定的布局）。
           Stack(children: <Widget>[
             // 控制按钮行：快退 5s —— 播放/暂停 —— 快进 5s，严格居中
             Row(
@@ -84,6 +102,21 @@ class _Bar extends StatelessWidget {
                 ),
               ],
             ),
+            // 左上角「定位到正在播放的曲目」（2026-12-11 用户要求）。
+            //
+            // **onLocate 为 null 时整颗按钮不渲染**：那表示当前页没有列表可跳
+            // （编辑器页就是这种情况）。画一个点了没反应的按钮比不画更糟。
+            if (PlayBar.onLocate != null)
+              Positioned(
+                left: 0,
+                top: 0,
+                child: IconButton(
+                  tooltip: '定位到正在播放的曲目',
+                  onPressed: PlayBar.onLocate,
+                  icon: Icon(Icons.my_location,
+                      size: 22, color: MoKit.sub(context)),
+                ),
+              ),
             // 右上角关闭：绝对定位，不挤占三个主按钮的居中排位
             Positioned(
               right: 0,

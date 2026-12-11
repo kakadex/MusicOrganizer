@@ -233,10 +233,26 @@ class MiniPlayer extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 直接把播放状态塞进去（**只给测试用**）。
+  ///
+  /// ## 为什么需要它
+  ///
+  /// `play()` 要走原生通道（`MethodChannel('com.dsh.musicorganizer/player')`），
+  /// 单测环境没有对端，调了只会落到 `MissingPluginException` 分支、`state`
+  /// 保持 null。要测「定位到正在播放的曲目」就必须能伪造「正在播某一首」。
+  ///
+  /// 不做成公开 API：生产代码没有任何地方该绕过 `play()` 直接改状态
+  /// （那会导致通知栏、轮询、连播全都不对）。加 `@visibleForTesting`
+  /// 让「谁在用它」能一眼查出来。
+  @visibleForTesting
+  void debugSetState(PlayerState? s) {
+    state = s;
+    notifyListeners();
+  }
+
   /// 换歌窗口管理（0.3.5）：play() 进门就开窗口，3 秒后自动关
   ///（prepare 毫秒级，3 秒是极宽裕的上限；期间轮询跳过播完判定）。
-  void _beginSwitchWindow() {
-    _switching = true;
+  void _beginSwitchWindow() {    _switching = true;
     _switchGuard?.cancel();
     _switchGuard = Timer(const Duration(seconds: 3), () {
       _switching = false;
