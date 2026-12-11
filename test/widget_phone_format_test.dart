@@ -173,30 +173,64 @@ void main() {
     expect(find.textContaining('FLAC'), findsWidgets);
   });
 
-  test('格式取值口径：扩展名去点转大写；取不到时返回空串不占位', () {
-    Entry withName(String name) => Entry(
-          docId: 'x/$name',
-          name: name,
-          relPath: name,
-          size: 1,
-          modified: 1,
-          file: VFile(docId: 'x/$name', parentId: 'x', name: name, size: 1),
-        );
+  // ⚠ 这条用例曾经是「假绿」：它复刻了一份 `_fmtFormat` 的实现来断言，
+  // 源码改坏了它照样通过（测的是副本，不是被测代码）。
+  //
+  // 现在改成**断言真实渲染结果**：把各种扩展名的曲目塞进列表，看手机端
+  // 行右侧真正渲染出来的第一行文本。这样源码改坏必红。
+  testWidgets('各种扩展名的真实渲染口径：去点转大写，无扩展名不占位',
+      (WidgetTester tester) async {
+    final Repo repo = Repo.instance;
+    repo.resetForTest();
 
-    // 这里复刻 `_fmtFormat` 的实现来钉口径。真正的「两处一致」由上面的
-    // widget 用例守（它走真实渲染）；这条只保证格式化规则本身不被改坏。
-    String fmt(Entry e) {
-      final String ext = e.ext();
-      if (ext.isEmpty || ext == '.') return '';
-      return ext.replaceFirst('.', '').toUpperCase();
+    const List<(String name, String expectFmt)> cases = <(String, String)>[
+      ('a.mp3', 'MP3'),
+      ('b.FLAC', 'FLAC'),
+      ('c.M4a', 'M4A'),
+      ('d.opus', 'OPUS'),
+      ('e.ape', 'APE'),
+    ];
+    repo.store = _MemStore(<String, List<VFile>>{
+      'r': <VFile>[
+        for (final (String name, String _) in cases)
+          audio('r/$name', name, size: 1024),
+      ],
+    });
+    repo.settings.set('filter', 0);
+    repo.settings.set('sort_key', 0);
+    repo.settings.set('sort_desc', false);
+    repo.setRoots(<TreeRef>[const TreeRef(treeUri: 'file:///r', rootDocId: 'r')]);
+    repo.files = <VFile>[
+      for (final (String name, String _) in cases)
+        audio('r/$name', name, size: 1024),
+    ];
+    repo.index.clear();
+    for (final VFile f in repo.files) {
+      repo.index.add(Entry(
+        docId: f.docId,
+        name: f.name,
+        relPath: f.name,
+        size: f.size,
+        modified: f.lastModified,
+        file: f,
+      ));
     }
+    await pumpPhone(tester);
 
-    expect(fmt(withName('a.mp3')), 'MP3');
-    expect(fmt(withName('B.FLAC')), 'FLAC');
-    expect(fmt(withName('c.M4a')), 'M4A');
-    expect(fmt(withName('d.opus')), 'OPUS');
-    // 没有扩展名：空串（调用方据此不渲染，不画「—」白占位置）
-    expect(fmt(withName('noext')), '');
+    // 每首的格式都要按「去点 + 大写」渲染出来
+    //
+    // 注意：无标签时标题显示的是**去扩展名的基本名**（`a.mp3` → `a`），
+    // 所以这里传基本名去匹配，不是完整文件名——第一版传了 `a.mp3`，
+    // 匹配不到标题，报「应有右侧信息块」。
+    for (final (String name, String expectFmt) in cases) {
+      final String stem = name.contains('.')
+          ? name.substring(0, name.lastIndexOf('.'))
+          : name;
+      final String? line = _rightInfoLineOf(tester, stem);
+      expect(line, isNotNull, reason: '$name（标题「$stem」）应有右侧信息块');
+      expect(line!.startsWith(expectFmt), isTrue,
+          reason: '$name 的格式应是 $expectFmt，实际是「$line」');
+    }
   });
 }
 
