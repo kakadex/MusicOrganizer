@@ -51,7 +51,30 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-    }
+
+        // 只出 64 位（用户 2026-12-11 要求：「从现在开始，只支持 64 位版本」）。
+        //
+        // ## 为什么写进构建配置而不是只在命令行加 --target-platform
+        //
+        // 命令行参数只对**那一次构建**生效；别人（或 CI、或未来的我）敲
+        // `flutter build apk` 时会重新带出 32 位库，悄悄回到三 ABI 胖包。
+        // 写在这里才是「从现在开始」这个要求真正的落实位置。
+        //
+        // ## 只留 arm64-v8a 而不是再加 x86_64
+        //
+        // x86_64 只有模拟器用得上，而模拟器构建可以临时加
+        // `--target-platform android-x64` 覆盖（Flutter 会忽略这里的过滤器）。
+        // 正式包带上 x86_64 只是白白增大约 20~30 MB，对真机没有任何用处。
+        //
+        // ## 影响面（如实说明）
+        //
+        // 32 位老机器装不上（Google Play 2021 年起就要求 64 位，Android 10+
+        // 真机基本都是 64 位；只有很老的设备与部分电视盒子是 32 位）。
+        // 本项目 minSdk 已是 21 以上，这批设备占比极小。
+        ndk {
+            abiFilters.clear()
+            abiFilters.add("arm64-v8a")
+        }    }
 
     signingConfigs {
         if (keystorePropertiesFile.exists()) {
