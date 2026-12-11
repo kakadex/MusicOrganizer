@@ -300,6 +300,18 @@ class _LibraryPageState extends State<LibraryPage> {
     }
     // 至少留一列：设置文件被改坏（全隐藏）时自动回退，否则表头空白、没法恢复
     if (_hiddenCols.length >= _tableColumns.length) _hiddenCols.clear();
+    // 详情栏三态（与 `theme_mode` 同一套做法）：`auto` / `show` / `hide`。
+    //
+    // **为什么必须是三态、不能是布尔**：
+    // - `auto`（默认）→ 按窗口宽度判断，窗口够宽就显示；
+    // - `show` → 用户明确要它，窗口再窄也显示；
+    // - `hide` → 用户明确关掉，窗口再宽也不显示。
+    //
+    // 用布尔会丢掉「auto」这一态：宽窗口下用户点一下想关掉，存进去的
+    // `false` 与「从没设过」无法区分，于是关不掉——正是本轮审查发现的坑。
+    _detailPanelMode =
+        Repo.instance.settings.get<String>('detail_panel', fallback: 'auto') ??
+            'auto';
     // 曲目增删 / 标签读回后要重建列表：`loadMeta` 只是把新值写进 Entry 和
     // VFile，页面不重建就还是旧标题——删完标签得手动下拉一次才更新，就是这个。
     _repoChanges = Repo.instance.changes
@@ -525,12 +537,32 @@ class _LibraryPageState extends State<LibraryPage> {
     Repo.instance.setSetting('col_hidden', _hiddenCols.join(','));
   }
 
-  /// 详情栏的开关（视图菜单可手动关；null = 按窗口宽度自动判断）。
-  bool? _detailPanelForced;
+  /// 详情栏的三态（视图菜单用）：`auto` / `show` / `hide`，落盘键 `detail_panel`。
+  ///
+  /// **要持久化**：与排序 / 筛选 / 列显隐保持一致。否则「列显隐能记住、
+  /// 详情栏记不住」这种不一致会让人困惑。
+  ///
+  /// **必须是三态**：布尔会把「用户主动关了」和「从没管过」混成一种，
+  /// 而宽窗口下这两者的期望行为完全不同（见 [initState] 里的说明）。
+  String _detailPanelMode = 'auto';
 
+  /// 只按窗口宽度判断是否该显示详情栏（不含用户覆盖）。
+  bool get autoDetailPanel {
+    if (!Repo.isDesktop) return false;
+    if (!_tableMode) return false;
+    final double w = MediaQuery.maybeOf(context)?.size.width ?? 0;
+    return w >= DetailSidePanel.kDetailPanelWidth + 620;
+  }
+
+  /// 菜单里点「详情栏」：在当前实际状态上取反，并落盘成明确的三态值。
+  ///
+  /// **当前值取 [_showDetailPanel] 而不是 [autoDetailPanel]**：用户看到的
+  /// 就是当前实际状态，点一下就该翻转它，而不是跟自动判断的结果打架。
   void _toggleDetailPanel() {
-    final bool now = _showDetailPanel;
-    setState(() => _detailPanelForced = !now);
+    final bool next = !_showDetailPanel;
+    final String mode = next ? 'show' : 'hide';
+    setState(() => _detailPanelMode = mode);
+    Repo.instance.setSetting('detail_panel', mode);
   }
 
   void _unwireDesktopMenu() {
@@ -2106,18 +2138,20 @@ class _LibraryPageState extends State<LibraryPage> {
 
   /// 是否显示右侧详情栏。
   ///
-  /// 三个条件全满足才显示：桌面端、表格模式（手机保持原样）、窗口够宽。
-  /// 窗口宽度阈值 = 侧栏宽 + 列表最小可用宽（约 620）。
-  ///
-  /// 视图菜单可以**手动覆盖**（[_detailPanelForced]）：用户明确关掉时即使窗口
-  /// 够宽也不显示；明确打开时即使窗口偏窄也显示（那时列表会挤，但那是他的选择）。
+  /// 三态优先级（见 [_detailPanelMode]）：
+  /// 1. `hide` → 不显示（哪怕窗口很宽）；
+  /// 2. `show` → 显示（但**手机与列表模式仍然不显示**：那里根本没有
+  ///    侧栏的位置，硬塞会把列表挤没）；
+  /// 3. `auto` → 按窗口宽度自动判断（[autoDetailPanel]）。
   bool get _showDetailPanel {
-    final bool? forced = _detailPanelForced;
-    if (forced != null) return forced && Repo.isDesktop;
-    if (!Repo.isDesktop) return false;
-    if (!_tableMode) return false;
-    final double w = MediaQuery.maybeOf(context)?.size.width ?? 0;
-    return w >= DetailSidePanel.kDetailPanelWidth + 620;
+    switch (_detailPanelMode) {
+      case 'hide':
+        return false;
+      case 'show':
+        return Repo.isDesktop && _tableMode;
+      default:
+        return autoDetailPanel;
+    }
   }
 
   /// 是否用表格模式（带表头）。只有桌面开；手机保持原列表。

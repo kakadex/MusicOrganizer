@@ -106,6 +106,12 @@ abstract final class SettingsBackup {
   static const String keyScanExclude = 'scan_exclude';
   static const String keyOrganizeTemplate = 'organize_template';
 
+  /// 详情栏三态（2026-12-11）：`auto` / `show` / `hide`。
+  ///
+  /// 与 [keyThemeMode] 同一套做法——**字符串三态**而不是布尔，因为
+  /// 「用户主动关了」和「从没管过」必须能区分（见 LibraryPage 的说明）。
+  static const String keyDetailPanel = 'detail_panel';
+
   static const String prefixEndpoint = 'ep:';
   static const String prefixSourceOn = 'ep_on:';
   static const String prefixFieldMode = 'fp:';
@@ -115,6 +121,9 @@ abstract final class SettingsBackup {
 
   /// 外观三态的合法取值（0.3.17）。
   static const List<String> _themeModes = <String>['system', 'light', 'dark'];
+
+  /// 详情栏三态的合法取值（2026-12-11）。
+  static const List<String> _detailPanelModes = <String>['auto', 'show', 'hide'];
 
   /// 判断一个偏好键属于哪类；返回 null 表示「不是可备份的设置」。
   static SettingsKind? kindOf(String? key) {
@@ -134,6 +143,7 @@ abstract final class SettingsBackup {
     if (key == keyProxyHost ||
         key == keyThemeMode ||
         key == keyScanExclude ||
+        key == keyDetailPanel ||
         key == keyOrganizeTemplate) {
       return SettingsKind.stringKey;
     }
@@ -179,6 +189,10 @@ abstract final class SettingsBackup {
       keyProxyPort: '',
       keyScanExclude: '',
       'scan_ignore_video': false,
+      // 详情栏默认 auto（按窗口宽度自动判断）。给默认值是为了让「恢复默认
+      // 设置」能把它一并重置回自动，否则用户点完恢复会发现详情栏还是
+      // 被手动关着的状态。
+      keyDetailPanel: 'auto',
       // 逐字段写入策略也要有默认值：不在表里的话，「恢复默认设置」遍历不到它，
       // 用户点完恢复会发现策略还是老样子（除了这里没人会去逐个清 fp: 键）。
       for (final String field in TagFill.candidateFields)
@@ -335,6 +349,12 @@ abstract final class SettingsBackup {
       if (key == keyThemeMode && !_themeModes.contains(v)) {
         _warn(warnings, key, '不是 system/light/dark，已改为 system');
         return 'system';
+      }
+      // 详情栏三态同理：认不出的值一律回 auto（= 按窗口宽度自动判断），
+      // 这比「保留原值」安全——未知值会让详情栏永久停在某个状态。
+      if (key == keyDetailPanel && !_detailPanelModes.contains(v)) {
+        _warn(warnings, key, '不是 auto/show/hide，已改为 auto');
+        return 'auto';
       }
       return v;
     }

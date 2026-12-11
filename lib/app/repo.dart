@@ -251,6 +251,12 @@ class Repo extends ChangeNotifier {
       'proxy_port',
       'scan_exclude',
       'scan_ignore_video',
+      // 详情栏三态（2026-12-11）：auto / show / hide。
+      //
+      // **漏了这个键就是「写了读不回来」**：`setSetting` 会写进 SharedPreferences，
+      // 但启动时这里不把它捞进内存，界面读到的永远是 fallback='auto'，
+      // 表现为「关掉详情栏，重启又冒出来」。实测踩到过，不是假想。
+      'detail_panel',
     ]) {
       final Object? v = prefs.get(key);
       if (v != null) settings.set(key, v);

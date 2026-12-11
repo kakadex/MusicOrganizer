@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../feature/library/library_page.dart' show LibraryPage;
 import 'desktop_menu_bar.dart';
 import 'mo_table_header.dart';
 
@@ -188,36 +189,26 @@ class MenuHost {
   final VoidCallback githubReleases;
 }
 
-/// 排序维度的显示名（下标即排序键）。
+/// 排序维度 / 筛选维度 / 表格列 / 目录规则 / 字体档位的**单一真源**。
 ///
-/// **单一真源**：曲库页的排序菜单、表格列头排序、桌面菜单三处共用这一份。
-/// 各写一遍迟早错位——点「歌手」按「专辑」排。
-const List<String> kSortLabels = <String>[
-  '文件名', '标题', '歌手', '专辑', '大小', '修改时间', '标签完整度', '格式',
-  '码率', '采样率', '时长',
-];
-
-/// 筛选维度的显示名（下标即 `_filter` 的值）。
-const List<String> kFilterLabels = <String>['全部', '无标签', '无封面', '无歌词'];
-
-/// 表格列定义（视图菜单「显示列」要列**全部**列，含已隐藏的）。
-const List<MoTableColumn> kTableColumns = <MoTableColumn>[
-  MoTableColumn(key: 1, label: '标题', flex: 24, minWidth: 130),
-  MoTableColumn(key: 2, label: '歌手', flex: 14, minWidth: 72),
-  MoTableColumn(key: 3, label: '专辑', flex: 15, minWidth: 80),
-  MoTableColumn(
-      key: 7, label: '格式', flex: 7, minWidth: 46, align: TextAlign.center),
-  MoTableColumn(
-      key: 10, label: '时长', flex: 7, minWidth: 52, align: TextAlign.right),
-  MoTableColumn(
-      key: 8, label: '码率', flex: 8, minWidth: 58, align: TextAlign.right),
-  MoTableColumn(
-      key: 9, label: '采样率', flex: 8, minWidth: 60, align: TextAlign.right),
-  MoTableColumn(
-      key: 4, label: '大小', flex: 8, minWidth: 58, align: TextAlign.right),
-  MoTableColumn(
-      key: 5, label: '修改时间', flex: 9, minWidth: 82, align: TextAlign.right),
-];
+/// ## 为什么这些常量必须只有一个来源
+///
+/// 它们各自被两处消费：
+/// - 曲库页自己（排序菜单、chip 行、表格列头）；
+/// - 桌面菜单（视图菜单的排序 / 筛选 / 显示列子菜单）。
+///
+/// 两边各写一份的后果是**静默错位**：菜单里点「歌手」按「专辑」排、
+/// 「显示列」勾到隔壁那列。编译器不会报错，测试也未必覆盖到，只能靠
+/// 「只写一份」这个纪律本身。所以这些常量放在**依赖方向的下游**——
+/// 曲库页（`LibraryPage`）持有，菜单直接引用：
+///
+/// - `LibraryPage.sortLabels`（排序 11 项，下标即排序键）
+/// - `LibraryPage.filterLabels`（筛选 4 项，下标即 `_filter`）
+/// - `LibraryPage.desktopColumns`（表格 9 列，含已隐藏的）
+///
+/// 反过来的话曲库页就要依赖菜单层，那是更差的方向。
+///
+/// 下面两个只有菜单用，所以留在本文件。
 
 /// 归类目录规则（整理菜单「归类目录规则」子菜单用）。
 const List<(String name, String pattern)> kOrganizeTemplates =
@@ -404,9 +395,9 @@ DesktopMenu _viewMenu(MenuHost h) {
       DesktopMenuEntry.submenu(
         label: '排序',
         children: <DesktopMenuEntry>[
-          for (int i = 0; i < kSortLabels.length; i++)
+          for (int i = 0; i < LibraryPage.sortLabels.length; i++)
             DesktopMenuEntry.item(
-              label: kSortLabels[i],
+              label: LibraryPage.sortLabels[i],
               checkedWhen: () => h.sortKeyOf() == i,
               onPressed: () => h.sortTo(i),
             ),
@@ -415,9 +406,9 @@ DesktopMenu _viewMenu(MenuHost h) {
       DesktopMenuEntry.submenu(
         label: '筛选',
         children: <DesktopMenuEntry>[
-          for (int i = 0; i < kFilterLabels.length; i++)
+          for (int i = 0; i < LibraryPage.filterLabels.length; i++)
             DesktopMenuEntry.item(
-              label: kFilterLabels[i],
+              label: LibraryPage.filterLabels[i],
               checkedWhen: () => h.filterOf() == i,
               onPressed: () => h.filterTo(i),
             ),
@@ -426,7 +417,7 @@ DesktopMenu _viewMenu(MenuHost h) {
       DesktopMenuEntry.submenu(
         label: '显示列',
         children: <DesktopMenuEntry>[
-          for (final MoTableColumn c in kTableColumns)
+          for (final MoTableColumn c in LibraryPage.desktopColumns)
             DesktopMenuEntry.item(
               label: c.label,
               checkedWhen: () => !h.hiddenColsOf().contains(c.key),

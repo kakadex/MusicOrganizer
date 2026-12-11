@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:musicorganizer/app/desktop/desktop_menu_bar.dart';
 import 'package:musicorganizer/app/desktop/desktop_menus.dart';
+import 'package:musicorganizer/feature/library/library_page.dart';
 
 /// 桌面菜单**结构完整性**测试（2026-12-11 新增）。
 ///
@@ -344,13 +345,43 @@ void main() {
   });
 
   test('排序项的数量与排序键数量一致（防止两边错位）', () {
-    // 这条守的是「点歌手按专辑排」那类错位：菜单项数必须等于 kSortLabels 长度
-    expect(kSortLabels.length, 11);
+    // 这条守的是「点歌手按专辑排」那类错位：菜单项数必须等于排序键数量。
+    //
+    // 注意这里引用的是 LibraryPage.sortLabels 而不是本地常量——菜单与曲库页
+    // 共用同一份，正是本轮审查修掉的问题（原先两处各写一份，迟早错位）。
+    expect(LibraryPage.sortLabels.length, 11);
     final DesktopMenu view =
         buildMenus(host()).firstWhere((DesktopMenu m) => m.title == '视图(V)');
     final DesktopMenuEntry sortEntry =
         view.items.firstWhere((DesktopMenuEntry e) => e.label == '排序');
-    expect(sortEntry.children.length, kSortLabels.length);
+    expect(sortEntry.children.length, LibraryPage.sortLabels.length);
+    // 逐项比对文案，防止「数量对但顺序错」
+    for (int i = 0; i < LibraryPage.sortLabels.length; i++) {
+      expect(sortEntry.children[i].label, LibraryPage.sortLabels[i]);
+    }
+  });
+
+  test('显示列的项数与表格列定义一致，且顺序相同', () {
+    final DesktopMenu view =
+        buildMenus(host()).firstWhere((DesktopMenu m) => m.title == '视图(V)');
+    final DesktopMenuEntry cols =
+        view.items.firstWhere((DesktopMenuEntry e) => e.label == '显示列');
+    expect(cols.children.length, LibraryPage.desktopColumns.length);
+    for (int i = 0; i < LibraryPage.desktopColumns.length; i++) {
+      expect(cols.children[i].label, LibraryPage.desktopColumns[i].label,
+          reason: '第 $i 列名字对不上，菜单勾选会错位');
+    }
+  });
+
+  test('筛选项与 filterLabels 一一对应', () {
+    final DesktopMenu view =
+        buildMenus(host()).firstWhere((DesktopMenu m) => m.title == '视图(V)');
+    final DesktopMenuEntry f =
+        view.items.firstWhere((DesktopMenuEntry e) => e.label == '筛选');
+    expect(f.children.length, LibraryPage.filterLabels.length);
+    for (int i = 0; i < LibraryPage.filterLabels.length; i++) {
+      expect(f.children[i].label, LibraryPage.filterLabels[i]);
+    }
   });
 
   test('破坏性项被标红，且只有它一个', () {

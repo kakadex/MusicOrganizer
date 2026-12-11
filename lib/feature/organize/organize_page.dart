@@ -50,9 +50,6 @@ enum OrganizeSection { all, organize, cleanup }
 enum OrganizeAutoRun {
   none,
 
-  /// 文件名清理（按清理规则或模板，先出计划再确认）
-  renameFiles,
-
   /// 重复文件筛选
   dedupe,
 
@@ -235,8 +232,6 @@ class _OrganizePageState extends State<OrganizePage> {
     if (!_repo.hasRoot) return;
     final List<VFile> all = _repo.files;
     switch (widget.autoRun) {
-      case OrganizeAutoRun.renameFiles:
-        if (all.isNotEmpty) await _renameFiles(all);
       case OrganizeAutoRun.dedupe:
         if (all.isNotEmpty) await _dedupe(all);
       case OrganizeAutoRun.flatten:
