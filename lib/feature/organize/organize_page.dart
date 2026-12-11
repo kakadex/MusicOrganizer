@@ -754,15 +754,37 @@ class _OrganizePageState extends State<OrganizePage> {
     }
     // 默认勾选：确证重复里「不是建议保留那份」的；疑似与「内容不同」的一律不勾
     // （查重是提示，误删不可逆）。
-    // 默认勾选：每组只勾「最该删的那一份」—— 时长最短、码率最低、体积最小
-    // 的那个（[DuplicateGroup.recommendRemove]）；其余默认保留。
-    // 疑似组与「内容不同」组一律不勾（查重是提示，误删不可逆）。
+    //
+    // ## 2026-12-11 改（用户报「转了三次 MP3 只勾选了一个」）
+    //
+    // 旧逻辑是「每组只勾 `recommendRemove` 那一项」—— 一组 N 个文件永远只勾 1 个。
+    // 对普通重复文件这是对的（万一其中有差异不至于全删），但对**转 MP3 转出来的
+    // 多份**不合理：用户想留 1 份、删掉其余 N-1 份。
+    //
+    // 直接改成「勾 N-1」又太危险——**从未核验过**的组也会被多勾，误删不可逆。
+    // 所以按「有没有核验过」分流（[DuplicateGroup.verifiedAsSame]）：
+    //   - 已核验为同一份（字节一致 / 指纹确认）→ 勾 N-1 个，只留最好的那份；
+    //   - 没核验过 / 结果不确定 → 仍只勾 1 个，并在界面上提示「另有 N-1 份」。
     final Map<String, bool> picked = <String, bool>{};
     for (final DuplicateGroup g in dups) {
-      final int drop = g.suspect ? -1 : DuplicateGroup.recommendRemove(g);
+      if (g.suspect) {
+        for (final DuplicateItem it in g.files) {
+          picked[it.file.docId] = false;
+        }
+        continue;
+      }
+      final int keep = DuplicateGroup.recommendKeepBest(g);
+      // 已核验为同一份：只留最好的那份，其余全勾
+      final bool keepOnlyBest = g.verifiedAsSame && keep >= 0;
+      // 未核验：保守，仍只勾「最该删的那一份」
+      final int drop = DuplicateGroup.recommendRemove(g);
       for (int i = 0; i < g.files.length; i++) {
         final DuplicateItem it = g.files[i];
-        picked[it.file.docId] = i == drop && drop >= 0;
+        if (keepOnlyBest) {
+          picked[it.file.docId] = i != keep;
+        } else {
+          picked[it.file.docId] = i == drop && drop >= 0;
+        }
       }
     }
     for (final DuplicateGroup g in lookalikes) {
@@ -897,6 +919,24 @@ class _OrganizePageState extends State<OrganizePage> {
                                       fpBusy.value = true;
                                       setFp(() {});
                                       try {
+                                        // 2026-12-11 修「指纹很慢」：按 docId 缓存**指纹**。
+                                        //
+                                        // 旧实现每次比对都「copyToLocal + FFmpeg 解码」
+                                        // **两个文件**，而两两比对是 C(n,2) 次：
+                                        // 3 个文件要比 3 次 → 解码 **6 次**（实际只需 3 次）；
+                                        // 5 个文件要比 10 次 → 解码 **20 次**（只需 5 次）。
+                                        // 解码+指纹实测 489ms/首，这个重复是慢的主因。
+                                        //
+                                        // 缓存什么？**只能缓存指纹，不能缓存 PCM**：
+                                        // PCM 是 11025Hz 单声道 16bit ≈ 21.5KB/秒，
+                                        // 4 分钟的歌 **5 MB**，40 首 212 MB、100 首 530 MB
+                                        // —— 安卓上必 OOM。指纹只有约 7.6KB/首，
+                                        // 同样 40 首只要 300 KB，**差 600 多倍**。
+                                        //
+                                        // 所以：解码 → 立刻算指纹 → 丢 PCM → 只留指纹。
+                                        // 缓存是这次点击期间的闭包局部变量，用完即弃。
+                                        final Map<String, List<int>?> fpCache =
+                                            <String, List<int>?>{};
                                         await Duplicates.verifyContent(
                                           groups,
                                           (VFile f) =>
@@ -905,43 +945,52 @@ class _OrganizePageState extends State<OrganizePage> {
                                             // 流程：copyToLocal 拿本地副本
                                             //   → FFmpeg 解码成 WAV
                                             //   → 解析 PCM 算指纹
+                                            //   → **指纹进缓存，PCM 立刻丢弃**
                                             //
                                             // 为什么要 copyToLocal：FileStore 只有
                                             // head/tail/range 三个局部读接口，没有
                                             // 「读整个文件」；而解码需要完整数据。
                                             // copyToLocal 桌面与安卓都支持。
-                                            final Directory tmp =
-                                                await Directory.systemTemp
-                                                    .createTemp('mo_fp_');
-                                            try {
-                                              final File fa = File(
-                                                  '${tmp.path}/a.bin');
-                                              final File fb = File(
-                                                  '${tmp.path}/b.bin');
-                                              await store!.copyToLocal(a, fa);
-                                              await store.copyToLocal(b, fb);
-
-                                              final DecodedAudio? pa =
-                                                  await AudioFingerprint
-                                                      .decodeToPcm(fa.path,
-                                                          '${tmp.path}/a.wav');
-                                              final DecodedAudio? pb =
-                                                  await AudioFingerprint
-                                                      .decodeToPcm(fb.path,
-                                                          '${tmp.path}/b.wav');
-                                              if (pa == null || pb == null) {
-                                                return null;
+                                            Future<List<int>?> fpOf(
+                                                VFile v) async {
+                                              final String key = v.docId;
+                                              if (fpCache.containsKey(key)) {
+                                                return fpCache[key];
                                               }
-                                              final FingerprintMatch m =
-                                                  AudioFingerprint.comparePcm(
-                                                      pa, pb);
-                                              return m.ok ? m.similarity : null;
-                                            } finally {
+                                              final Directory tmp = await Directory
+                                                  .systemTemp
+                                                  .createTemp('mo_fp_');
+                                              List<int>? out;
                                               try {
-                                                await tmp.delete(
-                                                    recursive: true);
-                                              } catch (_) {}
+                                                final File local =
+                                                    File('${tmp.path}/in.bin');
+                                                await store!.copyToLocal(v, local);
+                                                final DecodedAudio? pcm =
+                                                    await AudioFingerprint
+                                                        .decodeToPcm(local.path,
+                                                            '${tmp.path}/out.wav');
+                                                // 算完指纹就丢 PCM：它有 5MB/首，
+                                                // 留在内存里几十首就会 OOM
+                                                out = pcm == null
+                                                    ? null
+                                                    : AudioFingerprint
+                                                        .fingerprintOf(pcm);
+                                              } finally {
+                                                try {
+                                                  await tmp.delete(
+                                                      recursive: true);
+                                                } catch (_) {}
+                                              }
+                                              fpCache[key] = out;
+                                              return out;
                                             }
+
+                                            final List<int>? fa = await fpOf(a);
+                                            final List<int>? fb = await fpOf(b);
+                                            final FingerprintMatch m =
+                                                AudioFingerprint
+                                                    .compareFingerprints(fa, fb);
+                                            return m.ok ? m.similarity : null;
                                           },
                                           onFingerprintProgress:
                                               (int done, int total) {
@@ -1047,11 +1096,16 @@ class _OrganizePageState extends State<OrganizePage> {
     for (final DuplicateGroup g in moved) {
       lookalikes.remove(g);
       dups.add(g);
-      // 按「最该删的那份」重新给默认勾选
-      final int drop = DuplicateGroup.recommendRemove(g);
+      // 2026-12-11：指纹确认后按「只留最好的那份」勾选（N-1 个），
+      // 与初始勾选口径一致。旧代码这里只勾 recommendRemove 那一项，
+      // 于是「点完深度核验」反而比点之前勾得更少 —— 用户会困惑。
+      //
+      // 这里能放心勾 N-1：进到 moved 的组一定「指纹确认是同一录音」，
+      // 属于 [DuplicateGroup.verifiedAsSame] 为真的情况。
+      final int keep = DuplicateGroup.recommendKeepBest(g);
       for (int i = 0; i < g.files.length; i++) {
         final DuplicateItem it = g.files[i];
-        picked[it.file.docId] = i == drop && drop >= 0;
+        picked[it.file.docId] = keep >= 0 ? i != keep : false;
       }
     }
   }

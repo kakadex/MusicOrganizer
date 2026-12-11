@@ -256,7 +256,25 @@ abstract final class Duplicates {
   ///   **不是同一份文件**，不能当重复删；
   /// - 有文件读不到 → [DuplicateGroup.contentUnknown]，维持「疑似」，交给用户判断。
   ///
-  /// 只核验「疑似」组：名字证据本来就强的组不必再花 IO。
+  /// ## ⚠ 2026-12-11 修：原来只核验「疑似」组，转 MP3 的重复被整组跳过
+  ///
+  /// 旧实现第一行是 `if (!g.suspect) continue;`，本意是「名字证据本来就强的组
+  /// 不必再花 IO」。但这个前提有个漏洞：**它假设了「名字相同 = 同一份文件」**。
+  ///
+  /// 用户转 MP3 的场景恰好打破这个假设——同一个源转 3 次，产出
+  /// `歌.mp3` / `歌 (1).mp3` / `歌 (2).mp3`，名字归一后完全相同
+  /// → `score=1.0` → **不算疑似** → 被 `continue` 整组跳过。
+  /// 实测（探针复现）：3 组全部 `content=0`（从未核验），指纹比对 0 次，
+  /// 「深度核验」按钮根本不显示。
+  ///
+  /// 而 mp3 编码器每次写出的字节**本来就不同**（填充 / 时间戳 / VBR 帧长），
+  /// 也就是说这批文件「名字相同但字节不同」，**正是最需要核验的那一类**。
+  ///
+  /// 更糟的是：这些组因为没核验，`content` 保持 `contentUnknown`，
+  /// 被界面归进「重复」区并**默认勾选删除**——用户并不知道它们其实从未被验证过。
+  ///
+  /// 现在：**所有组都做字节核验**。代价是每组多读 3×64KB
+  /// （`ContentReader.sample`，小文件自动更少），换来「转 MP3 的重复能被真正核验」。
   ///
   /// ## 指纹兜底（[fingerprint] 参数，2026-12-09 新增）
   ///
@@ -280,7 +298,8 @@ abstract final class Duplicates {
     final List<DuplicateGroup> needFingerprint = <DuplicateGroup>[];
 
     for (final DuplicateGroup g in groups) {
-      if (!g.suspect) continue;
+      // 2026-12-11：不再 `if (!g.suspect) continue;` —— 所有组都要核验。
+      // 原因见方法注释：转 MP3 的重复组 `suspect=false` 却被整组跳过。
       ContentSample? first;
       bool anyMissing = false;
       bool differs = false;

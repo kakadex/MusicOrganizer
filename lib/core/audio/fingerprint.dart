@@ -151,6 +151,50 @@ abstract final class AudioFingerprint {
     }
   }
 
+  /// 从解码后的 PCM 提取**指纹**（不含 PCM 本身）。
+  ///
+  /// ## 为什么需要单独一个接口（2026-12-11）
+  ///
+  /// 「深度核验」要做 C(n,2) 次两两比对。最初的做法是每次都重新解码，
+  /// n 个文件解码 O(n²) 次（3 个文件 6 次、5 个文件 20 次），实测 489ms/首。
+  ///
+  /// 于是想到「缓存解码结果」——**但缓存 PCM 会 OOM**：
+  /// 11025Hz 单声道 16bit ≈ 21.5KB/秒，4 分钟的歌 **5 MB**，
+  /// 40 首 212 MB、100 首 530 MB。
+  ///
+  /// 而指纹只有约 **7.6 KB/首**（Chromaprint 约 8.08 帧/秒，每帧 32bit），
+  /// 同样 40 首只要 300 KB —— **差 600 多倍**。
+  ///
+  /// 所以正确的缓存对象是**指纹**：解码完立刻算指纹、丢掉 PCM。
+  /// 这样既能省掉重复解码，又不会把内存撑爆。
+  ///
+  /// 返回 null 表示失败（原因记日志，不抛异常）。
+  static List<int>? fingerprintOf(DecodedAudio a) {
+    try {
+      if (a.isEmpty) return null;
+      return _cp.fingerprint(a.samples, sampleRate: a.sampleRate, channels: 1).raw;
+    } catch (e) {
+      Log.warn('[Fingerprint] 指纹提取失败：${e.runtimeType}');
+      return null;
+    }
+  }
+
+  /// 比对两个**指纹**（不再需要 PCM）。
+  ///
+  /// [comparePcm] 的等价物，输入换成已提取的指纹。失败返回
+  /// [FingerprintMatch] 负相似度（与 [comparePcm] 口径一致）。
+  static FingerprintMatch compareFingerprints(List<int>? a, List<int>? b) {
+    if (a == null || b == null || a.isEmpty || b.isEmpty) {
+      return const FingerprintMatch(-1, error: '指纹为空');
+    }
+    try {
+      return FingerprintMatch(_similarity(a, b));
+    } catch (e) {
+      Log.warn('[Fingerprint] 指纹比对失败：${e.runtimeType}');
+      return const FingerprintMatch(-1, error: '指纹比对失败');
+    }
+  }
+
   /// 两个 Chromaprint 指纹的相似度。
   ///
   /// ## 为什么用「完全相等的子指纹占比」而不是逐位汉明距离

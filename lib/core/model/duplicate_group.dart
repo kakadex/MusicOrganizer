@@ -160,6 +160,29 @@ class DuplicateGroup {
     return best;
   }
 
+  /// 这一组**是否已被核验为「同一份」**（可以放心只留一份）。
+  ///
+  /// ## 为什么需要（2026-12-11，用户报「转了三次 MP3 只勾选了一个」）
+  ///
+  /// 默认勾选的旧逻辑是「每组只勾 `recommendRemove` 那一项」，一组 N 个文件
+  /// 永远只勾 1 个。对普通重复文件这是对的（万一其中有差异不至于全删），
+  /// 但对**转 MP3 转出来的多份**就不合理：用户显然想留 1 份、删掉其余 N-1 份。
+  ///
+  /// 直接改成「勾 N-1 个」又太危险——那些**从未核验过**的组也会被多勾，
+  /// 误删不可逆。所以把判断拆开：
+  ///
+  /// - **已核验为同一份**（字节一致，或指纹确认）→ 可以勾 N-1 个；
+  /// - **没核验过 / 核验结果不确定** → 仍只勾 1 个，并在界面上提示还有几份。
+  ///
+  /// 判定口径：
+  /// - `content == contentSame` → true（字节核验通过，最硬的证据）；
+  /// - `fingerprintScore != null` → true（指纹确认同一录音）；
+  /// - 其余（`contentUnknown` / `contentDiff`）→ false。
+  bool get verifiedAsSame => content == contentSame || fingerprintScore != null;
+
+  /// 组里「除最好那份之外还剩几份」；只用于界面提示。
+  int get extraCount => files.length > 1 ? files.length - 1 : 0;
+
   /// a 是否比 b 更好（更值得留下）。
   static bool _isBetter(DuplicateItem a, DuplicateItem b) {
     final int ad = a.file.cachedDurationMs;
