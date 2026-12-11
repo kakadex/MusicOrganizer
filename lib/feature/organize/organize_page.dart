@@ -814,7 +814,17 @@ class _OrganizePageState extends State<OrganizePage> {
           builder: (BuildContext _, int n, Widget? _) => Row(
             children: <Widget>[
               Expanded(
-                child: Text('已勾选 $n 个（每组默认只删最差的那份）',
+                // 2026-12-11：文案必须如实反映勾选规则。
+                //
+                // 旧文案「每组默认只删最差的那份」在 2026-12-11 之后**不准确**：
+                // 现在按「有没有核验过」分流（见 _dedupe 里的说明）——
+                //   · 已核验为同一份 → 勾 N-1 个，只留最好的那份；
+                //   · 没核验过 → 仍只勾 1 个（保守）。
+                //
+                // 这里只说「已勾选 N 个」+ 一句通用提示，不写死规则，
+                // 避免规则再变时文案又对不上。规则本身由每组的徽章与
+                // 「建议保留」标记表达。
+                child: Text('已勾选 $n 个（可逐个取消勾选）',
                     style: TextStyle(
                         fontSize: MoKit.fsCaption, color: MoKit.sub(context))),
               ),
