@@ -3368,7 +3368,7 @@ class _CoverRowState extends State<_CoverRow> {
     );
   }
 
-  /// 手机端行右侧的信息块（大小 / 时长 / 音频参数）。
+  /// 手机端行右侧的信息块（格式 / 大小 / 时长 / 音频参数）。
   ///
   /// 只在非表格模式用；表格模式由列区负责，SongRow 会忽略它。
   ///
@@ -3383,10 +3383,24 @@ class _CoverRowState extends State<_CoverRow> {
   /// 改法：大小 / 时长与 `metaLoaded` 解耦（有就显示）；限宽按屏幕宽度算
   /// （窄屏 40%、封顶 150dp），保证参数行能完整放下；仍保留 ellipsis 兜底，
   /// 避免超长文本把标题挤没。
+  ///
+  /// ## 2026-12-11 用户要求「每一行增加文件格式显示」
+  ///
+  /// 加**第一行最前面**（`MP3 · 1.5 MB · 1:05`），不新增整行、不挤参数行：
+  /// - 安卓行高只有 60dp，已有「大小·时长」「参数」「词」三行，再加一行会挤；
+  /// - 格式是**不需要联网、不需要读标签**就能知道的（来自扩展名），
+  ///   放在第一行与「大小/时长」同属「一眼可见的文件属性」，语义也一致；
+  /// - 取值口径与桌面端「格式」列**完全一致**（`e.ext()` 去点转大写），
+  ///   见 `_tableCells` 里 key=7 那一格。
   Widget? _phoneTrailing(BuildContext context, Entry e) {
     final Color dim = MoKit.sub(context);
-    // 大小 / 时长：不依赖标签是否读过，有值就显示
+    // 第一行：格式 + 大小 + 时长。
+    //
+    // 三者都不依赖标签/联网：格式来自扩展名、大小来自目录项、时长来自扫描。
+    // 所以整行不受 `metaLoaded` 影响——冷启动那一屏也能看到格式。
+    final String fmt = _fmtFormat(e);
     final List<String> line1 = <String>[
+      if (fmt.isNotEmpty) fmt,
       if (e.size > 0) _fmtSize(e.size),
       if (e.durationMs > 0) _fmtDuration(e.durationMs),
     ];
@@ -3395,6 +3409,10 @@ class _CoverRowState extends State<_CoverRow> {
     if (line1.isEmpty && params.isEmpty && !e.hasLyrics) return null;
     // 限宽：窄屏取屏宽 40%（360dp → 144dp），封顶 150dp，下限 96dp。
     // 参数行 `192kbps · 44.1kHz · 立体声` 在这种宽度下能整行放下。
+    //
+    // 加了格式后第一行变成 `MP3 · 1.5 MB · 1:05`（约 19 个半角字符），
+    // 与参数行长度相当，仍在 144dp 内；超长的（如 `FLAC · 12.3 MB · 1:02:03`）
+    // 由 ellipsis 兜底，不会把标题挤没。
     final double screenW = MediaQuery.maybeOf(context)?.size.width ?? 360;
     final double maxW = (screenW * 0.4).clamp(96.0, 150.0);
     return ConstrainedBox(
@@ -3437,6 +3455,20 @@ class _CoverRowState extends State<_CoverRow> {
         ],
       ),
     );
+  }
+
+  /// 文件格式（扩展名大写）：`MP3` / `FLAC` / `M4A`。
+  ///
+  /// **与桌面端「格式」列同一口径**：`e.ext()` 去点转大写，见 `_tableCells`
+  /// 里 key=7 那一格。两处各写一套格式化迟早不一致（一处 `mp3`、一处 `MP3`），
+  /// 所以口径写在这一处，桌面列与手机行都从这里取语义。
+  ///
+  /// 取不到扩展名时返回空串（调用方据此不显示，不占位「—」——
+  /// 手机端位置紧张，一个「—」比省略更浪费）。
+  static String _fmtFormat(Entry e) {
+    final String ext = e.ext();
+    if (ext.isEmpty || ext == '.') return '';
+    return ext.replaceFirst('.', '').toUpperCase();
   }
 
   /// 音频参数的单行摘要：`192kbps · 44.1k · 立体声`。
@@ -3493,7 +3525,9 @@ class _CoverRowState extends State<_CoverRow> {
       3: MoTableCell(
           text: e.album.isEmpty ? '—' : e.album, width: 0, color: dim),
       7: MoTableCell(
-        text: e.ext().replaceFirst('.', '').toUpperCase(),
+        // **与手机端行右侧的格式同一口径**（都走 `_fmtFormat`）：
+        // 两处各写一套 `replaceFirst('.', '').toUpperCase()` 迟早不一致。
+        text: _fmtFormat(e),
         width: 0,
         align: TextAlign.center,
         color: dim,
