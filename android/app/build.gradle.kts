@@ -60,20 +60,46 @@ android {
         // `flutter build apk` 时会重新带出 32 位库，悄悄回到三 ABI 胖包。
         // 写在这里才是「从现在开始」这个要求真正的落实位置。
         //
-        // ## 只留 arm64-v8a 而不是再加 x86_64
-        //
-        // x86_64 只有模拟器用得上，而模拟器构建可以临时加
-        // `--target-platform android-x64` 覆盖（Flutter 会忽略这里的过滤器）。
-        // 正式包带上 x86_64 只是白白增大约 20~30 MB，对真机没有任何用处。
-        //
         // ## 影响面（如实说明）
         //
         // 32 位老机器装不上（Google Play 2021 年起就要求 64 位，Android 10+
         // 真机基本都是 64 位；只有很老的设备与部分电视盒子是 32 位）。
         // 本项目 minSdk 已是 21 以上，这批设备占比极小。
+        //
+        // ## ⚠ 2026-12-12 踩到的坑：x86_64 模拟器因此彻底不可用
+        //
+        // 只留 arm64 之后，本机那个 x86_64 的 `pixel36` 模拟器装上新包会直接崩：
+        //   MissingLibraryException: Could not find 'libflutter.so'.
+        //   Looked for: [x86_64, arm64-v8a], but only found: []
+        // 原因是模拟器宿主的真实架构是 x86_64，装不了也加载不了 arm64 的 .so。
+        // （`getprop ro.product.cpu.abilist` 里列出的 `arm64-v8a` 只是**声明**，
+        //   不代表能跑；实测一个都没找到。）
+        //
+        // 先试过「装 arm64 系统镜像」这条路，被 emulator 直接拒绝：
+        //   FATAL | Avd's CPU Architecture 'arm64' is not supported by the
+        //   QEMU2 emulator on x86_64 host.
+        // 这是硬限制（不是慢，是根本不支持），所以在 x64 主机上没救。
+        //
+        // ## 因此加一个**只在调试时**使用的开关
+        //
+        // 构建时加 `-PwithX64ForDebug=true`，会额外打包 x86_64，好让模拟器能跑：
+        //   flutter build apk --release -PwithX64ForDebug=true
+        //
+        // **发布包永远不加这个参数**——默认行为（什么都不传）仍然是纯 arm64，
+        // 用户的要求没有被削弱。这个开关只是给开发者留一条验证通道。
+        //
+        // 用完记得把调试包删掉，别误发（文件名里会带 -x64debug 加以区分）。
+        val withX64 = project.hasProperty("withX64ForDebug")
         ndk {
             abiFilters.clear()
             abiFilters.add("arm64-v8a")
+            if (withX64) {
+                abiFilters.add("x86_64")
+                logger.warn(
+                    "ABI: 本次构建包含 x86_64（-PwithX64ForDebug）——"
+                        + "仅供本机模拟器调试，**不要把这个包发给用户**"
+                )
+            }
         }    }
 
     signingConfigs {
