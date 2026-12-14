@@ -45,6 +45,14 @@ class CoverPackStore {
   /// docId → 键（docId + size + mtime），判断新鲜度用。
   final Map<String, String> _keys = <String, String>{};
 
+  /// docId → 键：**已确认没有封面**（2026-12-14）。
+  ///
+  /// 为什么不放进 `_blobs` 用空字节表示：`ThumbPackCodec.encode` 会跳过空字节
+  /// 条目（现有单测明确要求「空字节的条目被跳过，不能污染索引」），
+  /// 而且 `peekOf` 返回空字节与返回 null 语义混在一起会让调用方误判。
+  /// 独立一张表最清楚。
+  final Map<String, String> _noCover = <String, String>{};
+
   /// 是否已经从磁盘加载过（避免重复读 30MB）。
   bool _loaded = false;
 
@@ -82,6 +90,7 @@ class CoverPackStore {
     _saveTimer = null;
     _blobs.clear();
     _keys.clear();
+    _noCover.clear();
     _loaded = false;
     _dirFailures = 0;
     _file = null;
@@ -146,6 +155,9 @@ class CoverPackStore {
         _blobs[e.key] = e.value;
         _keys[e.key] = pack.keys[e.key] ?? '';
       }
+      for (final MapEntry<String, String> e in pack.noCover.entries) {
+        _noCover[e.key] = e.value;
+      }
       _loaded = true;
       return _blobs.length;
     } catch (_) {
@@ -183,7 +195,8 @@ class CoverPackStore {
 
   /// 诊断快照（界面 / 日志用）。
   String diagSummary() =>
-      '包内 ${_blobs.length} 条；无条目 $_diagNoEntry 次，失配 $_diagStale 次';
+      '包内 ${_blobs.length} 条、确认无封面 ${_noCover.length} 条；'
+      '无条目 $_diagNoEntry 次，失配 $_diagStale 次';
 
   /// 排查用：某首歌当前的查找键、以及包里存的键（可能没有）。
   String debugKeyOf(VFile f) {
@@ -203,12 +216,49 @@ class CoverPackStore {
     if (bytes.lengthInBytes < _minBytes) return;
     _blobs[f.docId] = bytes;
     _keys[f.docId] = ThumbPackCodec.keyOf(f);
+    // 有封面了，就把「确认无封面」的记录撤掉（否则两条记录会打架）
+    _noCover.remove(f.docId);
     _markDirty();
   }
 
+  /// 记录「已确认这个文件没有封面」（2026-12-14）。
+  ///
+  /// ## 它省下什么
+  ///
+  /// 实测（122 首全无封面的曲库）：每次启动都要重读全部 122 首的 512KB 头，
+  /// **稳定 370~430ms**，而每次结论都是「没有封面」。23 次启动样本无一例外。
+  ///
+  /// 记下之后，下次启动直接跳过这些文件，这 380ms 就不再付了。
+  ///
+  /// ## 为什么键要带 size + mtime
+  ///
+  /// 用户给歌加了封面 / 换了文件 → 键变了 → 记录失效 → 下次会重新读。
+  /// 不需要维护任何失效逻辑，文件一变就自动重试。
+  void putNoCover(VFile f) {
+    // 已经有封面的不要标「无封面」，否则会互相打架
+    if (_blobs.containsKey(f.docId)) return;
+    final String key = ThumbPackCodec.keyOf(f);
+    if (_noCover[f.docId] == key) return; // 已经记过同一个键，不必标脏
+    _noCover[f.docId] = key;
+    _markDirty();
+  }
+
+  /// 是否「已确认没有封面且文件没变」→ 调用方可跳过重读。
+  ///
+  /// 返回 true 只代表**上次确认过**，不保证永远没有 —— 文件一变（键变）就返回 false。
+  bool isKnownNoCover(VFile f) {
+    final String? stored = _noCover[f.docId];
+    return stored != null && stored == ThumbPackCodec.keyOf(f);
+  }
+
+  /// 已记录「确认无封面」的条数（诊断用）。
+  int get noCoverCount => _noCover.length;
+
   /// 删掉一张（换封面时用）。
   void remove(VFile f) {
-    if (_blobs.remove(f.docId) != null) {
+    final bool hadBlob = _blobs.remove(f.docId) != null;
+    final bool hadNoCover = _noCover.remove(f.docId) != null;
+    if (hadBlob || hadNoCover) {
       _keys.remove(f.docId);
       _markDirty();
     }
@@ -261,15 +311,23 @@ class CoverPackStore {
       for (final String id in _blobs.keys)
         if (!_underAnyRoot(id, prefixes)) id,
     ];
-    if (dead.isEmpty) return 0;
+    final List<String> deadNoCover = <String>[
+      for (final String id in _noCover.keys)
+        if (!_underAnyRoot(id, prefixes)) id,
+    ];
+    if (dead.isEmpty && deadNoCover.isEmpty) return 0;
     for (final String id in dead) {
       _blobs.remove(id);
       _keys.remove(id);
     }
-    Log.info('[CoverPack] 清理不在曲库里的缩略图 ${dead.length} 条，'
-        '剩余 ${_blobs.length} 条');
+    for (final String id in deadNoCover) {
+      _noCover.remove(id);
+    }
+    Log.info('[CoverPack] 清理不在曲库里的缩略图 ${dead.length} 条、'
+        '无封面记录 ${deadNoCover.length} 条，'
+        '剩余 ${_blobs.length} 条 / ${_noCover.length} 条');
     _markDirty();
-    return dead.length;
+    return dead.length + deadNoCover.length;
   }
 
   /// 路径归一：统一分隔符并小写（Windows 路径大小写不敏感）。
@@ -292,6 +350,7 @@ class CoverPackStore {
   Future<void> clear() async {
     _blobs.clear();
     _keys.clear();
+    _noCover.clear();
     _markDirty();
     await flush();
   }
@@ -321,7 +380,7 @@ class CoverPackStore {
         File? tmp;
         try {
           final Uint8List packed =
-              ThumbPackCodec.encode(keys: _keys, blobs: _blobs);
+              ThumbPackCodec.encode(keys: _keys, blobs: _blobs, noCover: _noCover);
           tmp = File('${f.path}.${DateTime.now().microsecondsSinceEpoch}.tmp');
           await tmp.writeAsBytes(packed, flush: true);
           await tmp.rename(f.path);

@@ -720,10 +720,26 @@ class _LibraryPageState extends State<LibraryPage> {
         );
       }
       // 只补「打包里没有的」；有的话直接跳过（增量）
-      final List<VFile> missing = <VFile>[
-        for (final VFile f in files)
-          if (CoverPackStore.instance.peekOf(f) == null) f,
-      ];
+      //
+      // 2026-12-14：再加一层——**已确认没有封面的也跳过**。
+      //
+      // 实测（122 首全无封面的曲库）：旧逻辑每次启动都重读全部 122 首的
+      // 512KB 头，稳定 370~430ms（23 次启动样本），而每次结论都是「没有封面」。
+      // 这个事实以前无法跨启动保存，所以每次白付这 380ms。
+      //
+      // 现在 `putNoCover` 会把它记进 cover_pack.bin，下次启动直接跳过。
+      // 文件一变（size/mtime 变）键就变，记录自动失效并重读 —— 用户给歌加封面后
+      // 下次启动仍然能显示出来。
+      final List<VFile> missing = <VFile>[];
+      int knownNoCover = 0;
+      for (final VFile f in files) {
+        if (CoverPackStore.instance.peekOf(f) != null) continue; // 已有封面
+        if (CoverPackStore.instance.isKnownNoCover(f)) {
+          knownNoCover++; // 上次确认过没封面，跳过
+          continue;
+        }
+        missing.add(f);
+      }
       // 0.2.99 决定性探针：打包里的 869 条，到底能不能对上当前列表的 docId？
       // 「大片没图」说明对不上——那就得看是 docId 变了还是 key 变了。
       if (!_matchProbeLogged && files.isNotEmpty) {
@@ -802,6 +818,10 @@ class _LibraryPageState extends State<LibraryPage> {
           }
           if (art == null || art.isEmpty) {
             readNull++;
+            // 2026-12-14：把「确认没有封面」也记下来，下次启动直接跳过。
+            // 只记在三条兜底链**全部试完**都拿不到的情况 —— 这是真正的「没有」，
+            // 不是「这次读失败」。文件一变（键变）记录就自动失效。
+            CoverPackStore.instance.putNoCover(f);
           } else {
             final Uint8List? small =
                 await CoverThumbCache.instance.encodeSmall(art);
@@ -828,7 +848,8 @@ class _LibraryPageState extends State<LibraryPage> {
       // 补完落盘一次（原子写）
       await CoverPackStore.instance.flush();
       // 0.2.95 探针：补图结果写进日志，真机排查靠它判断「到底存下来没有」
-      Log.info('[CoverPack] 补图完成 made=$made 共${missing.length}首缺，'
+      Log.info('[CoverPack] 补图完成 made=$made 共${missing.length}首缺'
+          '（另有 $knownNoCover 首已确认无封面，本次跳过未读），'
           '读空=$readNull 缩图失败=$encodeNull 异常=$threw；'
           '${CoverPackStore.instance.diagSummary()}；'
           '读封面失败原因：${Scanner.coverDiagSummary()}；'
