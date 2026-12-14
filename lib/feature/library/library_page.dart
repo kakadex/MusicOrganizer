@@ -793,6 +793,9 @@ class _LibraryPageState extends State<LibraryPage> {
       int threw = 0;
       for (final VFile f in missing) {
         if (!mounted) break;
+        // 本文件处理前的异常计数：用来判断「没封面」这个结论是否可信
+        // （期间抛过异常 = 这次读失败，不能当成「它没有封面」）
+        final int threwBeforeThisFile = threw;
         try {
           // 0.2.98：走**完整兜底链**——内嵌封面 → 同名图片 → 目录 cover.jpg。
           // 旧版这里只调 `Scanner.readCover`（只读内嵌），真机日志里 37 首
@@ -803,6 +806,8 @@ class _LibraryPageState extends State<LibraryPage> {
               art = await SidecarCover.find(store, f);
             } catch (_) {
               art = null;
+              // 读失败要计数：否则会被误判成「确认没有封面」而永久跳过
+              threw++;
             }
           }
           if (art == null || art.isEmpty) {
@@ -813,15 +818,27 @@ class _LibraryPageState extends State<LibraryPage> {
                     store, VFile(docId: parentId, name: parentId, dir: true));
               } catch (_) {
                 art = null;
+                threw++;
               }
             }
           }
           if (art == null || art.isEmpty) {
             readNull++;
-            // 2026-12-14：把「确认没有封面」也记下来，下次启动直接跳过。
-            // 只记在三条兜底链**全部试完**都拿不到的情况 —— 这是真正的「没有」，
-            // 不是「这次读失败」。文件一变（键变）记录就自动失效。
-            CoverPackStore.instance.putNoCover(f);
+            // 2026-12-14：把「确认没有封面」记下来，下次启动直接跳过。
+            //
+            // ## 什么情况才记（重要，避免误判）
+            //
+            // 只在**三条兜底链都正常跑完、结论是「没有」**时记。
+            // 若期间有异常（U 盘拔了、SAF 权限抖动、IO 抖动），`threw` 会 +1，
+            // 此时**不能记** —— 那是「这次读失败」，不是「它没有封面」。
+            // 记错了后果是：用户插回硬盘后，这些歌的封面**永远不再尝试读取**，
+            // 因为记录里的键（size+mtime）没变，`isKnownNoCover` 会一直返回 true。
+            //
+            // 判据用 `threw` 的增量：本轮没抛异常才认为结论可信。
+            final bool conclusionReliable = threw == threwBeforeThisFile;
+            if (conclusionReliable) {
+              CoverPackStore.instance.putNoCover(f);
+            }
           } else {
             final Uint8List? small =
                 await CoverThumbCache.instance.encodeSmall(art);

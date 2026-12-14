@@ -143,7 +143,19 @@ class CoverPackStore {
       final Uint8List bytes = await f.readAsBytes();
       final ThumbPack? pack = ThumbPackCodec.decode(bytes);
       if (pack == null) {
-        // 格式不认识（老版本 / 损坏）：删掉重建，别让用户卡在坏缓存上
+        // 格式不认识（老版本 / 损坏）：删掉重建，别让用户卡在坏缓存上。
+        //
+        // ## 2026-12-14 的升级代价（必须知道，不是意外）
+        //
+        // 这次把格式从 v1 升到 v2（加了「确认无封面」清单），所以**所有用户
+        // 升级后第一次启动都会走到这里**：旧封面缓存被删，需要重新补一遍。
+        //
+        // 影响：有封面的曲库（几百首）第一次启动会慢一些（补图阶段回到
+        // 秒级），之后永久受益（不再重读无封面的文件）。
+        // 本机这个 122 首全无封面的曲库影响为 0 —— 它本来就没有封面可丢。
+        //
+        // 为什么接受这个代价：不加清单，那 122 首的 380ms 就要**每次启动**
+        // 白付；加清单只付一次。长期看是净收益。
         try {
           await f.delete();
         } catch (_) {}
@@ -159,6 +171,14 @@ class CoverPackStore {
         _noCover[e.key] = e.value;
       }
       _loaded = true;
+      // 2026-12-14：把「无封面记录」也打出来。
+      //
+      // 旧版只打「加载 N 条」（有封面的），而这个曲库全是无封面记录，
+      // 于是日志显示「加载 0 条」——看起来像缓存没生效，
+      // 实际加载了 122 条无封面记录。日志误导排查。
+      if (_noCover.isNotEmpty) {
+        Log.info('[CoverPack] 另加载 ${_noCover.length} 条「确认无封面」记录');
+      }
       return _blobs.length;
     } catch (_) {
       // 读失败（IO 抖动）：同样不置 _loaded，下次再试
