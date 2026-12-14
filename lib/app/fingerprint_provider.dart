@@ -94,9 +94,6 @@ class FingerprintProvider {
   /// 有了这层，重复请求直接命中，连 `_times` 都不用查。
   final Map<String, List<int>?> _session = <String, List<int>?>{};
 
-  /// 本轮是否已加载过磁盘缓存。
-  bool _loaded = false;
-
   /// 本轮命中磁盘/内存缓存的次数（诊断用）。
   int get sessionHits => _sessionHits;
   int _sessionHits = 0;
@@ -110,10 +107,14 @@ class FingerprintProvider {
     _session.clear();
     _sessionHits = 0;
     _decoded = 0;
-    if (!_loaded) {
-      await cache.ensureLoaded();
-      _loaded = true;
-    }
+    // 「加载过没有」这件事**由 [FingerprintCache] 自己管**（它内部有
+    // `_loaded` 标记，且目录未就绪时不置位、下次可重试 ——
+    // 那正是 `CoverPackStore` 踩过并已修好的坑）。
+    //
+    // 这里不要再加一层 `_loaded`：第一版加过，判据是「读到 0 条就不置位」，
+    // 结果**真的没有缓存时每轮都重读一次文件**，纯浪费。
+    // 两处状态各管一半只会互相打架。
+    await cache.ensureLoaded();
     cache.resetStats();
   }
 
