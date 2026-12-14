@@ -106,6 +106,10 @@ class FingerprintCache {
     _dirty = false;
     _hits = 0;
     _misses = 0;
+    // 这两个也必须复位：漏了会让测试之间互相影响
+    // （_saving 卡在 true 会让后续所有 saveNow 直接 return，测试莫名其妙失败）
+    _version = 0;
+    _saving = false;
   }
 
   /// 重置命中统计（每轮核验开始时调一次）。
@@ -189,6 +193,7 @@ class FingerprintCache {
     if (fingerprint.isEmpty) return;
     _entries[key] = List<int>.of(fingerprint);
     _times[key] = DateTime.now().millisecondsSinceEpoch;
+    _version++;
     _dirty = true;
     _evictIfNeeded();
     _scheduleSave();
@@ -197,14 +202,39 @@ class FingerprintCache {
   /// 超过 [maxEntries] 时按写入时间淘汰最旧的。
   void _evictIfNeeded() {
     if (_entries.length <= maxEntries) return;
-    final List<String> keys = _times.keys.toList()
-      ..sort((String a, String b) => _times[a]!.compareTo(_times[b]!));
+    // 用 _times 的键排序，但排序时不能对 _times[k] 做非空断言：
+    // 正常情况下两者同步增删，可万一将来有人只改了一边（比如加个
+    // removeEntry 方法忘了清 _times），非空断言会抛异常让整次核验崩掉。
+    // 淘汰是「性能优化」而不是「正确性必需」，绝不能因为它崩。
+    final List<String> keys = _times.keys
+        .where((String k) => _times[k] != null)
+        .toList()
+      ..sort((String a, String b) =>
+          (_times[a] ?? 0).compareTo(_times[b] ?? 0));
     final int drop = _entries.length - maxEntries;
     for (int i = 0; i < drop && i < keys.length; i++) {
       _entries.remove(keys[i]);
       _times.remove(keys[i]);
     }
   }
+
+  /// 落盘版本号：每次 `put` / `clear` 都 +1。
+  ///
+  /// ## 为什么保留它（以及它的真实作用范围）
+  ///
+  /// 最初我以为这里有个「落盘期间写入会丢数据」的竞态，于是加了版本号。
+  /// 但**实测构造不出来**：`saveNow` 里 `encode` 是同步执行的，
+  /// 调用方在 `await saveNow()` 之前做的 `put()` 早已同步完成，
+  /// 必然被算进那份快照。单线程 Dart 里不存在「encode 之后、
+  /// rename 之前插入 put」的路径，除非有人从两个不同 isolate 同时写 ——
+  /// 本类没有这种用法。
+  ///
+  /// 所以它现在**不是修 bug**，而是一道廉价的防御：万一将来 `saveNow`
+  /// 被改成先 await 再取快照（比如加了 await 的编码步骤），
+  /// 这个检查能让「写了没存」变成「下次再存」而不是静默丢数据。
+  ///
+  /// **不要**把它当成「已修复某个竞态」写进文档 —— 那个竞态没有被证实存在。
+  int _version = 0;
 
   void _scheduleSave() {
     _saveTimer?.cancel();
@@ -213,15 +243,25 @@ class FingerprintCache {
     });
   }
 
+  /// 是否正在落盘（防止两个 saveNow 并发跑）。
+  ///
+  /// 并发落盘的后果：两个任务都写各自的 `.tmp` 再先后改名，
+  /// 后改的那个赢 —— 数据不一定坏，但会白做一次 IO，
+  /// 而且中途 `delete` 目标文件时另一个可能正在 rename，容易抛异常。
+  bool _saving = false;
+
   /// 立刻落盘（App 退出前 / 单测里直接调）。
   ///
   /// 用「临时文件 + 改名」保证原子性：进程被杀时最多丢最近几秒，
   /// 不会写出半个坏文件（半个文件会被 decode 当成截断数据，只丢尾部）。
   Future<void> saveNow() async {
     if (!_dirty) return;
-    final File? f = await _ensureFile();
-    if (f == null) return;
+    if (_saving) return; // 已有一次在跑，它会覆盖本次的数据（版本号机制保证不丢）
+    _saving = true;
     try {
+      final File? f = await _ensureFile();
+      if (f == null) return;
+      final int savingVersion = _version;
       final List<FingerprintCacheEntry> list = <FingerprintCacheEntry>[];
       for (final MapEntry<String, List<int>> e in _entries.entries) {
         list.add(FingerprintCacheEntry(
@@ -240,9 +280,15 @@ class FingerprintCache {
         await f.delete();
       }
       await tmp.rename(f.path);
-      _dirty = false;
+      // 只有「写盘期间版本没变」才清 dirty（见 _version 的说明：
+      // 这是一道防御，不是已证实的竞态修复）
+      if (_version == savingVersion) {
+        _dirty = false;
+      }
     } catch (e) {
       Log.warn('[FpCache] 落盘失败 ${e.runtimeType}');
+    } finally {
+      _saving = false;
     }
   }
 
@@ -252,6 +298,7 @@ class FingerprintCache {
     _saveTimer = null;
     _entries.clear();
     _times.clear();
+    _version++;
     _dirty = true;
     await saveNow();
   }

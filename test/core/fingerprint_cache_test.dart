@@ -157,6 +157,44 @@ void main() {
     });
   });
 
+  group('落盘语义与 clear', () {
+    test('clear 之后 dirty 被置位，能真的清空磁盘', () async {
+      final FingerprintCache c = FingerprintCache.instance;
+      c.put('a', <int>[1]);
+      await c.saveNow();
+      await c.clear();
+
+      FingerprintCache.instance.resetForTest();
+      final int n = await FingerprintCache.instance.ensureLoaded();
+      expect(n, 0);
+    });
+
+    test('saveNow 之前同步写入的数据一定会被落盘（快照语义）', () async {
+      // ## 这条测试的定位（诚实说明）
+      //
+      // 我原本以为存在「落盘期间写入会丢数据」的竞态，于是写了测试想证明它。
+      // **实测构造不出来**：`saveNow` 里 `encode` 是同步执行的，
+      // 单线程 Dart 里调用方在 `await` 前做的 `put()` 必然已同步完成、
+      // 必然进快照。
+      //
+      // 所以这条测试验证的是**当前真实成立的语义**：先 put 再 saveNow，
+      // 数据一定在磁盘上。它同时守住一件事 —— 若将来有人把 `encode`
+      // 挪到某个 `await` 之后，快照语义被破坏，这条会变红。
+      final FingerprintCache c = FingerprintCache.instance;
+      c.put('before', <int>[1]);
+      final Future<void> saving = c.saveNow();
+      c.put('during', <int>[2]);
+      await saving;
+      await c.saveNow();
+
+      FingerprintCache.instance.resetForTest();
+      final int n = await FingerprintCache.instance.ensureLoaded();
+      expect(n, 2, reason: '两条数据都应落盘');
+      expect(FingerprintCache.instance.get('before'), <int>[1]);
+      expect(FingerprintCache.instance.get('during'), <int>[2]);
+    });
+  });
+
   group('目录不可用时不崩', () {
     test('dirOverride 返回 null 时 put/get 仍可用（只是不落盘）', () async {
       FingerprintCache.dirOverride = () async => null;
