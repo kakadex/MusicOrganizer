@@ -38,11 +38,32 @@ void main() {
 
     test('解码命令必须带 -t 限时（2026-12-12 提速项）', () {
       final String src = source().readAsStringSync();
-      expect(src, contains(r'-t $maxDecodeSeconds'),
+      // 2026-12-14：参数从 `-t $maxDecodeSeconds` 改成 `-t $seconds`
+      // （可配置的解码时长，默认 decodeSeconds=60）。
+      //
+      // 判据放宽到「命令里必须出现 -t 且后面接一个变量」，因为具体变量名
+      // 会随实现演进；**关键是 -t 这个限时参数本身不能被删掉**。
+      final RegExp re = RegExp(r'-t \$[A-Za-z_][A-Za-z0-9_]*');
+      expect(re.hasMatch(src), isTrue,
           reason: 'decodeToPcm 的解码命令丢了 -t 限时参数。\n'
               'Chromaprint 只取前 120 秒参与指纹，多解的部分纯属浪费：\n'
               '实测 WAV 少 47%、指纹帧数一帧不少、相似度零变化。\n'
-              '丢了它功能照常，只是慢约 1.2 倍，且不会有别的测试变红。');
+              '丢了它功能照常，只是慢约 1.2~1.8 倍，且不会有别的测试变红。');
+    });
+
+    test('decodeSeconds 必须 ≤ 120（超过 chromaprint 上限没有收益）', () {
+      // chromaprint_dart README: "only the first 120 s are used"
+      // 超过 120 秒的部分会被指纹算法直接忽略，解了也是白解。
+      expect(AudioFingerprint.decodeSeconds, lessThanOrEqualTo(120),
+          reason: 'decodeSeconds=${AudioFingerprint.decodeSeconds} 超过了 '
+              'chromaprint 的 120 秒上限 —— 超出部分解码纯属浪费');
+
+      // 实测：15 秒时同曲最低相似度掉到 0.9600（与 120s 基准差 0.0157，
+      // 超出 0.01 容差）。所以下限不能低于 30 秒。
+      expect(AudioFingerprint.decodeSeconds, greaterThanOrEqualTo(30),
+          reason: 'decodeSeconds=${AudioFingerprint.decodeSeconds} 太短。\n'
+              '实测 15 秒时同曲对不同容器的相似度从 0.9757 掉到 0.9600，'
+              '差值 0.0157 超出 0.01 容差 —— 准确度下降了');
     });
 
     test('maxDecodeSeconds 必须是 120（与 chromaprint 的上限一致）', () {
