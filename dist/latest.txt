@@ -1,12 +1,12 @@
-version=0.3.31
-tag=v0.3.31
+version=0.3.32
+tag=v0.3.32
 # 下载直链走 Gitee（国内实测 ~1.8MB/s，够快）。每个新版本号是全新 URL，
 # 不存在「重传覆盖后 CDN 还吐旧包」的问题——那个坑只在同名文件重传时出现。
-apk=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.31/MusicOrganizer-0.3.31-android-arm64-v8a.apk
-size=41678534
-sha256=371d9bf3cced8e13260a406a1b47f6eaeda912b629328eeb890712cd7e7faa47
-zip=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.31/MusicOrganizer-0.3.31-windows-x64.zip
-zip_size=25585904
-zip_sha256=667c40ff57c09056c302097eabb9b4d139d340207dfea90df9b1b7fb8e68b7ab
-page=https://gitee.com/kakadex/MusicOrganizer/releases/v0.3.31
-summary=桌面端菜单栏重做（6 个一级菜单、二级菜单全部功能可达、随选中状态置灰）；安卓端每行显示文件格式；歌词预览可看全文；安卓自本版起只支持 64 位，安装包 101MB 降到 39.7MB
+apk=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.32/MusicOrganizer-0.3.32-android-arm64-v8a.apk
+size=41678538
+sha256=199695231a597a6828eeeb6c44aceaf0c7f32c49b5ab677553c53536c0016a18
+zip=https://gitee.com/kakadex/MusicOrganizer/releases/download/v0.3.32/MusicOrganizer-0.3.32-windows-x64.zip
+zip_size=26187922
+zip_sha256=6164cccb4ad15f17c3be2f6d7766675300e6504269d848f99a3af8321b8c0f15
+page=https://gitee.com/kakadex/MusicOrganizer/releases/v0.3.32
+summary=深度核验提速（第二次 74ms，原 11 秒）；修每次启动白读封面导致的启动慢；新增「只核验这组」；解码只取前 60 秒（准确度零损失）
